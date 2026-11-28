@@ -1,0 +1,3890 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Talk">
+  <meta name="theme-color" id="meta-theme-color" content="#F2F2F7">
+  <title>Talk — Conversation Starters</title>
+  <link rel="apple-touch-icon" id="apple-touch-icon" sizes="512x512">
+  <link rel="icon" id="favicon-link" type="image/png">
+  <link rel="manifest" id="app-manifest">
+
+  <script>
+    (function () {
+      'use strict';
+
+      // 1. Strip cache-busting _r query param if present
+      try {
+        var currentUrl = new URL(window.location.href);
+        if (currentUrl.searchParams.has('_r')) {
+          currentUrl.searchParams.delete('_r');
+          var cleanUrl = currentUrl.pathname + (currentUrl.search || '') + (currentUrl.hash || '');
+          window.history.replaceState(null, '', cleanUrl);
+        }
+      } catch (e) {}
+
+      // 2. Apply saved theme & accent before first paint
+      function normalizeHex(hex) {
+        if (typeof hex !== 'string') return '#007AFF';
+        var m = hex.trim().match(/^#([0-9a-fA-F]{6})$/);
+        return m ? ('#' + m[1].toUpperCase()) : '#007AFF';
+      }
+
+      function hexToRgb(hex) {
+        var n = parseInt(hex.slice(1), 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+
+      function relativeLuminance(rgb) {
+        var chans = rgb.map(function (v) {
+          var s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * chans[0] + 0.7152 * chans[1] + 0.0722 * chans[2];
+      }
+
+      var savedTheme = 'auto';
+      var savedAccent = '#007AFF';
+      try {
+        var rawSettings = window.localStorage.getItem('talk_v1_settings');
+        if (rawSettings) {
+          var parsed = JSON.parse(rawSettings);
+          if (parsed && (parsed.theme === 'auto' || parsed.theme === 'light' || parsed.theme === 'dark')) {
+            savedTheme = parsed.theme;
+          }
+          if (parsed && typeof parsed.accent === 'string') {
+            savedAccent = normalizeHex(parsed.accent);
+          }
+        }
+      } catch (e) {}
+
+      var root = document.documentElement;
+      root.dataset.theme = savedTheme;
+
+      var rgb = hexToRgb(savedAccent);
+      var lum = relativeLuminance(rgb);
+      var accentFg = lum > 0.42 ? '#111111' : '#FFFFFF';
+      root.style.setProperty('--accent', savedAccent);
+      root.style.setProperty('--accent-rgb', rgb.join(', '));
+      root.style.setProperty('--accent-fg', accentFg);
+
+      var prefersDark = false;
+      try {
+        prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      } catch (e) {}
+      var isDarkActive = savedTheme === 'dark' || (savedTheme === 'auto' && prefersDark);
+      var metaTheme = document.getElementById('meta-theme-color');
+      if (metaTheme) {
+        metaTheme.setAttribute('content', isDarkActive ? '#000000' : '#F2F2F7');
+      }
+
+      // 3. Global Force Refresh helper
+      window.__talkForceRefresh = function () {
+        var finish = function () {
+          try {
+            var u = new URL(window.location.href);
+            u.searchParams.delete('_r');
+            u.searchParams.set('_r', String(Date.now()));
+            window.location.replace(u.toString());
+          } catch (err) {
+            window.location.reload();
+          }
+        };
+
+        var tasks = [];
+        try {
+          if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+            tasks.push(
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }).catch(function () {})
+            );
+          }
+        } catch (e) {}
+
+        try {
+          if (window.caches && typeof window.caches.keys === 'function') {
+            tasks.push(
+              window.caches.keys().then(function (keys) {
+                return Promise.all(keys.map(function (k) { return window.caches.delete(k); }));
+              }).catch(function () {})
+            );
+          }
+        } catch (e) {}
+
+        Promise.all(tasks).then(finish, finish);
+      };
+
+      // 4. Global Crash Safety Net
+      var crashShown = false;
+      function showCrashBanner(detail) {
+        if (crashShown) return;
+        crashShown = true;
+
+        var renderBanner = function () {
+          if (document.getElementById('talk-crash-banner')) return;
+          var banner = document.createElement('div');
+          banner.id = 'talk-crash-banner';
+          banner.setAttribute('role', 'alert');
+          banner.style.cssText = [
+            'position:fixed',
+            'top:0',
+            'left:0',
+            'right:0',
+            'z-index:2147483647',
+            'background:#B91C1C',
+            'color:#FFFFFF',
+            'padding:calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px',
+            'font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif',
+            'font-size:14px',
+            'line-height:1.35',
+            'box-shadow:0 8px 24px rgba(0,0,0,0.35)',
+            'display:flex',
+            'align-items:center',
+            'justify-content:space-between',
+            'gap:10px'
+          ].join(';');
+
+          var textWrap = document.createElement('div');
+          textWrap.style.cssText = 'flex:1;min-width:0;';
+          var title = document.createElement('div');
+          title.style.cssText = 'font-weight:700;margin-bottom:2px;';
+          title.textContent = 'Something went wrong';
+          var msg = document.createElement('div');
+          msg.style.cssText = 'opacity:0.9;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+          msg.textContent = detail || 'An unexpected error occurred.';
+          textWrap.appendChild(title);
+          textWrap.appendChild(msg);
+
+          var actions = document.createElement('div');
+          actions.style.cssText = 'display:flex;gap:8px;flex-shrink:0;';
+
+          var refreshBtn = document.createElement('button');
+          refreshBtn.type = 'button';
+          refreshBtn.textContent = 'Force Refresh';
+          refreshBtn.style.cssText = 'border:0;border-radius:10px;background:#FFFFFF;color:#991B1B;font-weight:700;font-size:12px;padding:8px 10px;cursor:pointer;';
+          refreshBtn.onclick = function () {
+            window.__talkForceRefresh();
+          };
+
+          var dismissBtn = document.createElement('button');
+          dismissBtn.type = 'button';
+          dismissBtn.textContent = 'Dismiss';
+          dismissBtn.style.cssText = 'border:1px solid rgba(255,255,255,0.45);border-radius:10px;background:transparent;color:#FFFFFF;font-weight:600;font-size:12px;padding:8px 10px;cursor:pointer;';
+          dismissBtn.onclick = function () {
+            banner.remove();
+            crashShown = false;
+          };
+
+          actions.appendChild(refreshBtn);
+          actions.appendChild(dismissBtn);
+          banner.appendChild(textWrap);
+          banner.appendChild(actions);
+          (document.body || document.documentElement).appendChild(banner);
+        };
+
+        if (document.body) {
+          renderBanner();
+        } else {
+          document.addEventListener('DOMContentLoaded', renderBanner, { once: true });
+        }
+      }
+
+      window.addEventListener('error', function (ev) {
+        var msg = (ev && ev.message) ? ev.message : 'Script error';
+        showCrashBanner(msg);
+      });
+
+      window.addEventListener('unhandledrejection', function (ev) {
+        var reason = ev && ev.reason;
+        var msg = (reason && reason.message) ? reason.message : (typeof reason === 'string' ? reason : 'Unhandled promise rejection');
+        showCrashBanner(msg);
+      });
+    })();
+  </script>
+
+  <style>
+    :root {
+      color-scheme: light dark;
+      --accent: #007AFF;
+      --accent-rgb: 0, 122, 255;
+      --accent-fg: #FFFFFF;
+
+      --bg: #F2F2F7;
+      --surface: #FFFFFF;
+      --surface-2: #EFEFF4;
+      --surface-3: #E5E5EA;
+      --glass: rgba(249, 249, 251, 0.82);
+      --text: #1C1C1E;
+      --text-2: #636366;
+      --text-3: #8E8E93;
+      --border: rgba(60, 60, 67, 0.12);
+      --border-strong: rgba(60, 60, 67, 0.22);
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.05);
+      --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
+
+      --success: #30A46C;
+      --warning: #E58E26;
+      --danger: #E5484D;
+
+      --tabbar-h: 64px;
+      --header-h: 56px;
+      --radius-lg: 22px;
+      --radius-md: 16px;
+      --radius-sm: 12px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    :root[data-theme="light"] {
+      color-scheme: light;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #000000;
+      --surface: #1C1C1E;
+      --surface-2: #2C2C2E;
+      --surface-3: #3A3A3C;
+      --glass: rgba(28, 28, 30, 0.82);
+      --text: #F2F2F7;
+      --text-2: #AEAEB2;
+      --text-3: #8E8E93;
+      --border: rgba(255, 255, 255, 0.13);
+      --border-strong: rgba(255, 255, 255, 0.24);
+      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+      --shadow-card: 0 16px 36px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="auto"] {
+        --bg: #000000;
+        --surface: #1C1C1E;
+        --surface-2: #2C2C2E;
+        --surface-3: #3A3A3C;
+        --glass: rgba(28, 28, 30, 0.82);
+        --text: #F2F2F7;
+        --text-2: #AEAEB2;
+        --text-3: #8E8E93;
+        --border: rgba(255, 255, 255, 0.13);
+        --border-strong: rgba(255, 255, 255, 0.24);
+        --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+        --shadow-card: 0 16px 36px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      overscroll-behavior-y: none;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    input, textarea, select, [contenteditable] {
+      -webkit-user-select: text;
+      user-select: text;
+      font-family: inherit;
+    }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      cursor: pointer;
+      border: 0;
+      background: none;
+      padding: 0;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .app-shell {
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Sticky Frosted Header */
+    .app-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--glass);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      backdrop-filter: saturate(180%) blur(20px);
+      border-bottom: 1px solid var(--border);
+      padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
+      padding-bottom: 10px;
+      padding-left: calc(env(safe-area-inset-left, 0px) + 16px);
+      padding-right: calc(env(safe-area-inset-right, 0px) + 16px);
+    }
+
+    .header-inner {
+      max-width: 560px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 36px;
+    }
+
+    .header-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(145deg, var(--accent), rgba(var(--accent-rgb), 0.72));
+      color: var(--accent-fg);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 2px 8px rgba(var(--accent-rgb), 0.35);
+      flex-shrink: 0;
+    }
+
+    .header-title-wrap {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .header-title {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    .header-subtitle {
+      font-size: 12px;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      min-width: 36px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    .icon-btn:active {
+      transform: scale(0.93);
+    }
+
+    .icon-btn.accent-soft {
+      background: rgba(var(--accent-rgb), 0.14);
+      color: var(--accent);
+    }
+
+    /* Main Content Container */
+    .main-content {
+      flex: 1;
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+      padding-top: 14px;
+      padding-left: calc(env(safe-area-inset-left, 0px) + 16px);
+      padding-right: calc(env(safe-area-inset-right, 0px) + 16px);
+      padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 26px);
+    }
+
+    .tab-panel {
+      display: none;
+    }
+
+    .tab-panel.active {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Segmented Controls */
+    .segmented {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface-2);
+      border-radius: 14px;
+      border: 1px solid var(--border);
+    }
+
+    .seg-btn {
+      min-height: 38px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease;
+    }
+
+    .seg-btn:active {
+      transform: scale(0.97);
+    }
+
+    .seg-btn[aria-selected="true"],
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+
+    /* Cards & Surfaces */
+    .ios-card {
+      background: var(--surface);
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      padding: 16px;
+    }
+
+    .section-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-3);
+      margin: 4px 4px -6px;
+    }
+
+    /* Intimacy Slider Card */
+    .slider-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .slider-end-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-3);
+    }
+
+    .depth-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(var(--accent-rgb), 0.12);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .range-wrap {
+      padding: 4px 0;
+    }
+
+    input[type="range"].ios-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 36px;
+      background: transparent;
+      margin: 0;
+      cursor: pointer;
+    }
+
+    input[type="range"].ios-slider::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(
+        to right,
+        var(--accent) 0%,
+        var(--accent) var(--slider-pct, 25%),
+        var(--surface-3) var(--slider-pct, 25%),
+        var(--surface-3) 100%
+      );
+    }
+
+    input[type="range"].ios-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 28px;
+      height: 28px;
+      margin-top: -11px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      border: 0.5px solid rgba(0, 0, 0, 0.12);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.12);
+      transition: transform 0.12s ease;
+    }
+
+    input[type="range"].ios-slider:active::-webkit-slider-thumb {
+      transform: scale(1.08);
+    }
+
+    input[type="range"].ios-slider::-moz-range-track {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-3);
+    }
+
+    input[type="range"].ios-slider::-moz-range-progress {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+
+    input[type="range"].ios-slider::-moz-range-thumb {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      border: 0.5px solid rgba(0, 0, 0, 0.12);
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+    }
+
+    .depth-stops {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    .depth-stop-btn {
+      min-height: 30px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-3);
+      text-align: center;
+      transition: color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .depth-stop-btn.active {
+      color: var(--accent);
+      background: rgba(var(--accent-rgb), 0.10);
+      font-weight: 700;
+    }
+
+    .depth-hint {
+      margin-top: 8px;
+      font-size: 13px;
+      color: var(--text-2);
+      line-height: 1.35;
+    }
+
+    .filter-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .pill-toggles {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill-toggle {
+      min-height: 32px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+      color: var(--text-2);
+      border: 1px solid var(--border);
+      transition: all 0.15s ease;
+    }
+
+    .pill-toggle.active {
+      background: rgba(var(--accent-rgb), 0.14);
+      color: var(--accent);
+      border-color: rgba(var(--accent-rgb), 0.35);
+    }
+
+    .deck-count {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-3);
+    }
+
+    .deck-count.clickable {
+      color: var(--accent);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+
+    /* Hero Swipeable Prompt Card */
+    .prompt-stage {
+      position: relative;
+      touch-action: pan-y;
+    }
+
+    .prompt-card {
+      background: var(--surface);
+      border-radius: 24px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-card);
+      padding: 20px;
+      min-height: 256px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      position: relative;
+      overflow: hidden;
+      will-change: transform, opacity;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+
+    .prompt-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--accent), rgba(var(--accent-rgb), 0.45));
+    }
+
+    .prompt-card.dragging {
+      transition: none;
+    }
+
+    .prompt-card.card-enter {
+      animation: cardFadeIn 0.22s ease;
+    }
+
+    @keyframes cardFadeIn {
+      from { opacity: 0.4; transform: translateY(6px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .prompt-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .prompt-badges {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+      color: var(--text-2);
+    }
+
+    .badge.group-badge {
+      background: rgba(var(--accent-rgb), 0.13);
+      color: var(--accent);
+    }
+
+    .badge.asked-badge {
+      background: rgba(48, 164, 108, 0.15);
+      color: var(--success);
+    }
+
+    .depth-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 0 4px;
+    }
+
+    .depth-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--surface-3);
+    }
+
+    .depth-dot.filled {
+      background: var(--accent);
+    }
+
+    .copy-btn {
+      min-height: 32px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .copy-btn:active {
+      transform: scale(0.95);
+    }
+
+    .prompt-question {
+      font-size: 23px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.32;
+      color: var(--text);
+      margin: 4px 0;
+      word-break: break-word;
+    }
+
+    .followup-box {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+
+    .followup-toggle {
+      width: 100%;
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .followup-chevron {
+      transition: transform 0.2s ease;
+    }
+
+    .followup-toggle[aria-expanded="true"] .followup-chevron {
+      transform: rotate(180deg);
+    }
+
+    .followup-body {
+      margin-top: 8px;
+      padding: 12px;
+      border-radius: 14px;
+      background: var(--surface-2);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .followup-body[hidden] {
+      display: none;
+    }
+
+    .followup-question {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+      line-height: 1.38;
+    }
+
+    .followup-tip {
+      font-size: 12.5px;
+      color: var(--text-2);
+      line-height: 1.38;
+    }
+
+    .swipe-hint {
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--text-3);
+      margin-top: -4px;
+    }
+
+    /* Thumb Action Bar */
+    .action-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr 1.35fr;
+      gap: 8px;
+    }
+
+    .action-btn {
+      min-height: 50px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+      padding: 6px 4px;
+      transition: transform 0.12s ease, background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .action-btn:active {
+      transform: scale(0.95);
+    }
+
+    .action-btn:disabled {
+      opacity: 0.42;
+      cursor: default;
+      transform: none;
+    }
+
+    .action-btn.is-saved {
+      color: #D97706;
+      background: rgba(245, 158, 11, 0.12);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
+    .action-btn.is-asked {
+      color: var(--success);
+      background: rgba(48, 164, 108, 0.12);
+      border-color: rgba(48, 164, 108, 0.35);
+    }
+
+    .action-btn.primary {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
+      box-shadow: 0 6px 18px rgba(var(--accent-rgb), 0.32);
+      flex-direction: row;
+      gap: 6px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    /* Library Tab */
+    .search-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .search-input-wrap {
+      flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 12px;
+      color: var(--text-3);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      min-height: 42px;
+      padding: 8px 12px 8px 36px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 15px;
+    }
+
+    .primary-pill-btn {
+      min-height: 42px;
+      padding: 0 14px;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-size: 14px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .chips-scroll {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+
+    .chips-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    .chip-btn {
+      min-height: 32px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-2);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .chip-btn.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+
+    .list-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .prompt-row-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .prompt-row-text {
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.38;
+      color: var(--text);
+    }
+
+    .prompt-row-followup {
+      font-size: 13px;
+      color: var(--text-2);
+      line-height: 1.35;
+    }
+
+    .prompt-row-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .row-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mini-btn {
+      min-height: 32px;
+      padding: 4px 10px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .mini-btn.active-star {
+      color: #D97706;
+      background: rgba(245, 158, 11, 0.14);
+    }
+
+    .mini-btn.danger {
+      color: var(--danger);
+      background: rgba(229, 72, 77, 0.12);
+    }
+
+    /* Log Tab */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .stat-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 12px 10px;
+      text-align: center;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .stat-num {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--accent);
+      line-height: 1.1;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+      margin-top: 4px;
+    }
+
+    .progress-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .progress-row + .progress-row {
+      margin-top: 12px;
+    }
+
+    .progress-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.3s ease;
+    }
+
+    .log-group-heading {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-3);
+      margin: 6px 4px 0;
+    }
+
+    .note-input {
+      width: 100%;
+      min-height: 36px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+    }
+
+    /* Settings Tab */
+    .settings-group {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .settings-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      min-height: 52px;
+    }
+
+    .settings-row + .settings-row {
+      border-top: 1px solid var(--border);
+    }
+
+    .settings-row.col {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .row-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .row-sub {
+      font-size: 12.5px;
+      color: var(--text-2);
+      margin-top: 2px;
+    }
+
+    .swatches-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .swatch-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+      position: relative;
+    }
+
+    .swatch-btn.active {
+      border-color: var(--text);
+      transform: scale(1.08);
+    }
+
+    .color-picker-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 34px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .color-picker-input {
+      width: 22px;
+      height: 22px;
+      border: 0;
+      padding: 0;
+      background: none;
+      cursor: pointer;
+    }
+
+    /* iOS Toggle Switch */
+    .ios-switch {
+      position: relative;
+      display: inline-block;
+      width: 50px;
+      height: 30px;
+      flex-shrink: 0;
+    }
+
+    .ios-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: var(--surface-3);
+      transition: background-color 0.2s ease;
+      cursor: pointer;
+    }
+
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ios-switch input:checked + .switch-track {
+      background: var(--accent);
+    }
+
+    .ios-switch input:checked + .switch-track::after {
+      transform: translateX(20px);
+    }
+
+    .ios-switch input:disabled + .switch-track {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .ios-select {
+      min-height: 36px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .soft-btn {
+      min-height: 40px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      flex: 1;
+    }
+
+    .soft-btn.accent {
+      background: rgba(var(--accent-rgb), 0.14);
+      color: var(--accent);
+    }
+
+    .soft-btn.danger {
+      background: rgba(229, 72, 77, 0.14);
+      color: var(--danger);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--surface-2);
+      color: var(--text-2);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-3);
+    }
+
+    .status-dot.online { background: var(--success); }
+    .status-dot.offline { background: var(--warning); }
+
+    /* Bottom Tab Bar */
+    .tab-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 35;
+      background: var(--glass);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      backdrop-filter: saturate(180%) blur(20px);
+      border-top: 1px solid var(--border);
+      padding-top: 6px;
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+    }
+
+    .tab-bar-inner {
+      max-width: 560px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+    }
+
+    .tab-btn {
+      min-height: 48px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-3);
+      transition: color 0.15s ease, transform 0.12s ease;
+    }
+
+    .tab-btn:active {
+      transform: scale(0.94);
+    }
+
+    .tab-btn.active {
+      color: var(--accent);
+    }
+
+    /* Native Dialog Bottom Sheets */
+    dialog.ios-dialog {
+      width: min(100%, 540px);
+      max-width: 100%;
+      margin: auto auto 0;
+      border: 1px solid var(--border);
+      border-bottom: 0;
+      border-radius: 24px 24px 0 0;
+      background: var(--surface);
+      color: var(--text);
+      padding: 18px 18px calc(env(safe-area-inset-bottom, 0px) + 20px);
+      box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.25);
+    }
+
+    dialog.ios-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.45);
+      -webkit-backdrop-filter: blur(4px);
+      backdrop-filter: blur(4px);
+    }
+
+    .dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .dialog-title {
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .form-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .field-label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+
+    .field-input,
+    .field-textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 15px;
+    }
+
+    .field-textarea {
+      min-height: 82px;
+      resize: vertical;
+    }
+
+    /* Toast */
+    .toast-host {
+      position: fixed;
+      left: 50%;
+      bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 14px);
+      transform: translateX(-50%) translateY(16px);
+      z-index: 60;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease, transform 0.2s ease;
+      max-width: calc(100vw - 32px);
+    }
+
+    .toast-host.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .toast-pill {
+      background: rgba(28, 28, 30, 0.92);
+      color: #FFFFFF;
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    :root[data-theme="dark"] .toast-pill {
+      background: rgba(242, 242, 247, 0.94);
+      color: #1C1C1E;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root[data-theme="auto"] .toast-pill {
+        background: rgba(242, 242, 247, 0.94);
+        color: #1C1C1E;
+      }
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 32px 16px;
+      color: var(--text-2);
+      font-size: 14px;
+      background: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-lg);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sticky Header -->
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="header-brand">
+          <div class="brand-dot" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
+            </svg>
+          </div>
+          <div class="header-title-wrap">
+            <div class="header-title" id="header-title">Talk</div>
+            <div class="header-subtitle" id="header-subtitle">Easy openers for any room</div>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="icon-btn accent-soft" id="btn-header-add" aria-label="Add custom prompt" title="Add custom prompt">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Tab Panels -->
+    <main class="main-content" id="main-content">
+      <!-- TAB 1: SPARK -->
+      <section class="tab-panel active" id="panel-spark" role="tabpanel" aria-labelledby="tab-btn-spark">
+        <div class="segmented" role="tablist" aria-label="Conversation group" id="group-segmented">
+          <button type="button" class="seg-btn" role="tab" data-group="public" aria-selected="true">Public</button>
+          <button type="button" class="seg-btn" role="tab" data-group="friends" aria-selected="false">Friends</button>
+          <button type="button" class="seg-btn" role="tab" data-group="family" aria-selected="false">Family</button>
+          <button type="button" class="seg-btn" role="tab" data-group="wife" aria-selected="false">Wife</button>
+        </div>
+
+        <div class="ios-card">
+          <div class="slider-header">
+            <span class="slider-end-label">Generic</span>
+            <span class="depth-badge" id="depth-badge">Level 2 · Casual</span>
+            <span class="slider-end-label">Intimate</span>
+          </div>
+          <div class="range-wrap">
+            <input type="range" class="ios-slider" id="depth-slider" min="1" max="5" step="1" value="2" aria-label="Question intimacy level from generic to intimate">
+          </div>
+          <div class="depth-stops" id="depth-stops">
+            <button type="button" class="depth-stop-btn" data-depth="1">Light</button>
+            <button type="button" class="depth-stop-btn" data-depth="2">Casual</button>
+            <button type="button" class="depth-stop-btn" data-depth="3">Curious</button>
+            <button type="button" class="depth-stop-btn" data-depth="4">Personal</button>
+            <button type="button" class="depth-stop-btn" data-depth="5">Intimate</button>
+          </div>
+          <div class="depth-hint" id="depth-hint"></div>
+
+          <div class="filter-strip">
+            <div class="pill-toggles">
+              <button type="button" class="pill-toggle" id="toggle-hide-asked" aria-pressed="true">Hide Asked</button>
+              <button type="button" class="pill-toggle" id="toggle-depth-range" aria-pressed="false">±1 Depth</button>
+            </div>
+            <button type="button" class="deck-count" id="deck-count"></button>
+          </div>
+        </div>
+
+        <div class="prompt-stage" id="prompt-stage">
+          <article class="prompt-card" id="prompt-card">
+            <div class="prompt-meta-row">
+              <div class="prompt-badges" id="prompt-badges"></div>
+              <button type="button" class="copy-btn" id="btn-copy-prompt" aria-label="Copy question">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <span>Copy</span>
+              </button>
+            </div>
+
+            <div class="prompt-question" id="prompt-question" aria-live="polite"></div>
+
+            <div class="followup-box">
+              <button type="button" class="followup-toggle" id="btn-followup-toggle" aria-expanded="false" aria-controls="followup-body">
+                <span>Keep it going (follow-up &amp; tip)</span>
+                <svg class="followup-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <div class="followup-body" id="followup-body" hidden>
+                <div class="followup-question" id="followup-question"></div>
+                <div class="followup-tip" id="followup-tip"></div>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="swipe-hint">Swipe card left for next, right for previous</div>
+
+        <div class="action-bar">
+          <button type="button" class="action-btn" id="btn-prev" aria-label="Previous prompt">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span>Back</span>
+          </button>
+          <button type="button" class="action-btn" id="btn-save" aria-label="Save prompt">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+            </svg>
+            <span>Save</span>
+          </button>
+          <button type="button" class="action-btn" id="btn-asked" aria-label="Mark as asked">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <span>Asked</span>
+          </button>
+          <button type="button" class="action-btn primary" id="btn-next" aria-label="Next prompt">
+            <span>Next</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- TAB 2: LIBRARY -->
+      <section class="tab-panel" id="panel-library" role="tabpanel" aria-labelledby="tab-btn-library">
+        <div class="segmented" role="tablist" aria-label="Library view" id="lib-subtabs">
+          <button type="button" class="seg-btn active" data-subtab="saved">Saved</button>
+          <button type="button" class="seg-btn" data-subtab="all">All</button>
+          <button type="button" class="seg-btn" data-subtab="custom">My Prompts</button>
+        </div>
+
+        <div class="search-row">
+          <div class="search-input-wrap">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input type="search" class="search-input" id="lib-search" placeholder="Search questions or tags...">
+          </div>
+          <button type="button" class="primary-pill-btn" id="btn-lib-add">+ Add</button>
+        </div>
+
+        <div class="chips-scroll" id="lib-group-chips" aria-label="Filter by group">
+          <button type="button" class="chip-btn active" data-lib-group="all">All Groups</button>
+          <button type="button" class="chip-btn" data-lib-group="public">Public</button>
+          <button type="button" class="chip-btn" data-lib-group="friends">Friends</button>
+          <button type="button" class="chip-btn" data-lib-group="family">Family</button>
+          <button type="button" class="chip-btn" data-lib-group="wife">Wife</button>
+        </div>
+
+        <div class="chips-scroll" id="lib-depth-chips" aria-label="Filter by depth">
+          <button type="button" class="chip-btn active" data-lib-depth="all">All Depths</button>
+          <button type="button" class="chip-btn" data-lib-depth="1">1 · Light</button>
+          <button type="button" class="chip-btn" data-lib-depth="2">2 · Casual</button>
+          <button type="button" class="chip-btn" data-lib-depth="3">3 · Curious</button>
+          <button type="button" class="chip-btn" data-lib-depth="4">4 · Personal</button>
+          <button type="button" class="chip-btn" data-lib-depth="5">5 · Intimate</button>
+        </div>
+
+        <div class="list-stack" id="lib-list"></div>
+      </section>
+
+      <!-- TAB 3: LOG -->
+      <section class="tab-panel" id="panel-log" role="tabpanel" aria-labelledby="tab-btn-log">
+        <div class="stats-grid" id="log-stats">
+          <div class="stat-box">
+            <div class="stat-num" id="stat-total-asked">0</div>
+            <div class="stat-label">Total Asked</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-week-asked">0</div>
+            <div class="stat-label">This Week</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="stat-saved-count">0</div>
+            <div class="stat-label">Saved</div>
+          </div>
+        </div>
+
+        <div class="ios-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">
+            <div class="row-title">Progress by Group</div>
+            <button type="button" class="mini-btn danger" id="btn-reset-all-asked">Reset Asked</button>
+          </div>
+          <div id="group-progress-list"></div>
+        </div>
+
+        <div class="section-label">Asked History</div>
+        <div class="list-stack" id="asked-history-list"></div>
+      </section>
+
+      <!-- TAB 4: SETTINGS -->
+      <section class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-btn-settings">
+        <div class="section-label">Appearance</div>
+        <div class="settings-group">
+          <div class="settings-row col">
+            <div class="row-title">Theme</div>
+            <div class="segmented" id="theme-segmented" role="radiogroup" aria-label="Theme">
+              <button type="button" class="seg-btn" data-theme-val="auto">Auto</button>
+              <button type="button" class="seg-btn" data-theme-val="light">Light</button>
+              <button type="button" class="seg-btn" data-theme-val="dark">Dark</button>
+            </div>
+          </div>
+          <div class="settings-row col">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <div class="row-title">Accent Color</div>
+              <button type="button" class="mini-btn" id="btn-reset-accent">Reset</button>
+            </div>
+            <div class="swatches-row" id="accent-swatches">
+              <button type="button" class="swatch-btn" data-color="#007AFF" style="background:#007AFF;" aria-label="Blue accent"></button>
+              <button type="button" class="swatch-btn" data-color="#FF5E5B" style="background:#FF5E5B;" aria-label="Coral accent"></button>
+              <button type="button" class="swatch-btn" data-color="#30A46C" style="background:#30A46C;" aria-label="Green accent"></button>
+              <button type="button" class="swatch-btn" data-color="#E58E26" style="background:#E58E26;" aria-label="Amber accent"></button>
+              <button type="button" class="swatch-btn" data-color="#8B5CF6" style="background:#8B5CF6;" aria-label="Violet accent"></button>
+              <button type="button" class="swatch-btn" data-color="#E04F80" style="background:#E04F80;" aria-label="Rose accent"></button>
+              <label class="color-picker-label">
+                <input type="color" class="color-picker-input" id="accent-custom-input" value="#007AFF" aria-label="Custom accent color">
+                <span>Custom</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label">Conversation Preferences</div>
+        <div class="settings-group">
+          <div class="settings-row">
+            <div>
+              <div class="row-title">Default Group on Launch</div>
+              <div class="row-sub">Choose which group opens first</div>
+            </div>
+            <select class="ios-select" id="pref-default-group" aria-label="Default group on launch">
+              <option value="last">Last Used</option>
+              <option value="public">Public</option>
+              <option value="friends">Friends</option>
+              <option value="family">Family</option>
+              <option value="wife">Wife</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <div>
+              <div class="row-title">Auto-Advance on "Asked"</div>
+              <div class="row-sub">Move to the next question automatically</div>
+            </div>
+            <label class="ios-switch">
+              <input type="checkbox" id="pref-auto-advance">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <div class="settings-row">
+            <div>
+              <div class="row-title">Always Show Follow-Up</div>
+              <div class="row-sub">Expand "Keep it going" by default</div>
+            </div>
+            <label class="ios-switch">
+              <input type="checkbox" id="pref-auto-followup">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+          <div class="settings-row">
+            <div>
+              <div class="row-title">Keep Screen Awake</div>
+              <div class="row-sub" id="wakelock-sub">Prevent dimming on the Spark tab</div>
+            </div>
+            <label class="ios-switch">
+              <input type="checkbox" id="pref-wake-lock">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="section-label">Backup &amp; Restore</div>
+        <div class="settings-group">
+          <div class="settings-row col">
+            <div class="row-sub">Back up your saved prompts, custom questions, and conversation notes locally as JSON.</div>
+            <div class="btn-row">
+              <button type="button" class="soft-btn accent" id="btn-export-json">Export JSON</button>
+              <button type="button" class="soft-btn" id="btn-import-json">Import JSON</button>
+              <input type="file" id="import-file-input" accept=".json,application/json" hidden>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label">Offline &amp; Service Worker</div>
+        <div class="settings-group">
+          <div class="settings-row">
+            <div>
+              <div class="row-title">App Status</div>
+              <div class="row-sub" id="sw-status-text">Checking service worker…</div>
+            </div>
+            <span class="status-pill" id="network-pill">
+              <span class="status-dot" id="network-dot"></span>
+              <span id="network-label">Online</span>
+            </span>
+          </div>
+          <div class="settings-row col">
+            <div class="btn-row">
+              <button type="button" class="soft-btn accent" id="btn-check-update">Check for Update</button>
+              <button type="button" class="soft-btn" id="btn-force-refresh">Force Refresh</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label">Danger Zone</div>
+        <div class="settings-group">
+          <div class="settings-row col">
+            <div class="row-sub">Permanently clear all saved prompts, asked history, notes, custom questions, and settings on this device.</div>
+            <button type="button" class="soft-btn danger" id="btn-erase-all">Erase All Data</button>
+          </div>
+        </div>
+
+        <div class="ios-card" id="install-tip-card" style="display:none;">
+          <div class="row-title" style="margin-bottom:4px;">Add Talk to your iPhone Home Screen</div>
+          <div class="row-sub" style="font-size:13.5px;line-height:1.45;">
+            In Safari, tap the <strong>Share</strong> button at the bottom, then choose <strong>Add to Home Screen</strong> for a full-screen, offline-ready app.
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="tab-bar" aria-label="Primary tabs">
+      <div class="tab-bar-inner">
+        <button type="button" class="tab-btn active" id="tab-btn-spark" data-tab="spark">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 4.7L19 9.5l-4.7 1.9L12 16l-1.9-4.6L5 9.5l5.1-1.8L12 3z"></path>
+            <path d="M5 17l.9 2.1L8 20l-2.1.9L5 23l-.9-2.1L2 20l2.1-.9L5 17z"></path>
+          </svg>
+          <span>Spark</span>
+        </button>
+        <button type="button" class="tab-btn" id="tab-btn-library" data-tab="library">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+          </svg>
+          <span>Library</span>
+        </button>
+        <button type="button" class="tab-btn" id="tab-btn-log" data-tab="log">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+          <span>Log</span>
+        </button>
+        <button type="button" class="tab-btn" id="tab-btn-settings" data-tab="settings">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>Settings</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Add / Edit Custom Prompt Dialog -->
+  <dialog class="ios-dialog" id="prompt-dialog" aria-labelledby="prompt-dialog-title">
+    <form method="dialog" id="prompt-form" class="form-stack">
+      <div class="dialog-header">
+        <div class="dialog-title" id="prompt-dialog-title">New Prompt</div>
+        <button type="button" class="mini-btn" id="btn-close-prompt-dialog">Cancel</button>
+      </div>
+      <input type="hidden" id="form-prompt-id">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <label class="field-label">
+          <span>Group</span>
+          <select class="field-input" id="form-prompt-group" required>
+            <option value="public">Public</option>
+            <option value="friends">Friends</option>
+            <option value="family">Family</option>
+            <option value="wife">Wife</option>
+          </select>
+        </label>
+        <label class="field-label">
+          <span>Depth (1–5)</span>
+          <select class="field-input" id="form-prompt-depth" required>
+            <option value="1">1 · Light</option>
+            <option value="2">2 · Casual</option>
+            <option value="3">3 · Curious</option>
+            <option value="4">4 · Personal</option>
+            <option value="5">5 · Intimate</option>
+          </select>
+        </label>
+      </div>
+      <label class="field-label">
+        <span>Question</span>
+        <textarea class="field-textarea" id="form-prompt-text" placeholder="Write a natural question you'd actually enjoy asking..." required maxlength="320"></textarea>
+      </label>
+      <label class="field-label">
+        <span>Follow-up Question (optional)</span>
+        <input type="text" class="field-input" id="form-prompt-followup" placeholder="How can you keep the thread going?" maxlength="240">
+      </label>
+      <label class="field-label">
+        <span>Tag (optional)</span>
+        <input type="text" class="field-input" id="form-prompt-tag" placeholder="e.g. Weekend, Memories, Dreams" maxlength="32">
+      </label>
+      <button type="submit" class="primary-pill-btn" style="justify-content:center;min-height:46px;">Save Prompt</button>
+    </form>
+  </dialog>
+
+  <!-- Confirmation Dialog -->
+  <dialog class="ios-dialog" id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="form-stack">
+      <div class="dialog-header" style="margin-bottom:4px;">
+        <div class="dialog-title" id="confirm-title">Confirm</div>
+      </div>
+      <div class="row-sub" id="confirm-message" style="font-size:14.5px;line-height:1.45;"></div>
+      <div class="btn-row" style="margin-top:6px;">
+        <button type="button" class="soft-btn" id="btn-confirm-cancel">Cancel</button>
+        <button type="button" class="soft-btn danger" id="btn-confirm-ok">Confirm</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Toast Notification -->
+  <div class="toast-host" id="toast-host" role="status" aria-live="polite">
+    <div class="toast-pill" id="toast-pill"></div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 1. CONSTANTS, KEYS & SAFE STORAGE HELPERS
+      // =====================================================================
+      var KEYS = {
+        SETTINGS: 'talk_v1_settings',
+        STATE: 'talk_v1_state',
+        DATA: 'talk_v1_data'
+      };
+
+      var GROUPS = {
+        public: { label: 'Public', subtitle: 'Low-stakes openers for new faces' },
+        friends: { label: 'Friends', subtitle: 'Playful banter to real talk' },
+        family: { label: 'Family', subtitle: 'Warm catch-ups & shared roots' },
+        wife: { label: 'Wife', subtitle: 'Playful check-ins to deep closeness' }
+      };
+
+      var DEPTH_META = {
+        1: { name: 'Light', hint: 'Effortless, zero-pressure icebreakers anyone can answer right away.' },
+        2: { name: 'Casual', hint: 'Easy everyday favorites, small opinions, and relaxed stories.' },
+        3: { name: 'Curious', hint: 'Thoughtful prompts that spark genuine curiosity and back-and-forth.' },
+        4: { name: 'Personal', hint: 'Meaningful stories, formative moments, and honest feelings.' },
+        5: { name: 'Intimate', hint: 'Deep, vulnerable, heart-to-heart questions for real closeness.' }
+      };
+
+      var GROUP_DEPTH_HINTS = {
+        public: {
+          1: 'Easy situational icebreakers for coffee shops, neighbors, or events.',
+          2: 'Friendly everyday favorites without getting too personal.',
+          3: 'Interesting perspective questions that invite a short story.',
+          4: 'Thoughtful life stories that still feel comfortable with someone new.',
+          5: 'Deeper human questions about values and turning points—best once rapport feels warm.'
+        },
+        friends: {
+          1: 'Quick laughs, small debates, and easy warm-ups for any hangout.',
+          2: 'Casual catch-ups on current obsessions, routines, and fun picks.',
+          3: 'Curious questions that uncover stories you probably have not heard yet.',
+          4: 'Honest reflections on growth, highs and lows, and what matters.',
+          5: 'Open, vulnerable conversations that bring good friends even closer.'
+        },
+        family: {
+          1: 'Warm, light openers great for dinner tables or quick phone calls.',
+          2: 'Easy check-ins on small joys, food, and recent moments.',
+          3: 'Curious questions about family lore, habits, and hidden stories.',
+          4: 'Meaningful reflections on memories, lessons, and appreciation.',
+          5: 'Heartfelt questions about roots, gratitude, and what you want to pass on.'
+        },
+        wife: {
+          1: 'Sweet, playful check-ins to spark a smile during a busy day.',
+          2: 'Fun date-night banter, shared tastes, and lighthearted daydreaming.',
+          3: 'Curious prompts to keep learning new layers about each other.',
+          4: 'Tender, honest check-ins about needs, appreciation, and how life feels.',
+          5: 'Deep emotional intimacy—dreams, fears, gratitude, and feeling truly seen.'
+        }
+      };
+
+      var DEFAULT_SETTINGS = {
+        theme: 'auto',
+        accent: '#007AFF',
+        defaultGroup: 'last',
+        autoAdvanceOnAsked: true,
+        autoExpandFollowUp: false,
+        wakeLock: false
+      };
+
+      var DEFAULT_STATE = {
+        activeTab: 'spark',
+        selectedGroup: 'public',
+        depth: 2,
+        hideAsked: true,
+        depthRange: false,
+        currentPromptId: null,
+        scrollByTab: { spark: 0, library: 0, log: 0, settings: 0 }
+      };
+
+      var DEFAULT_DATA = {
+        savedIds: [],
+        askedLog: [],
+        customPrompts: []
+      };
+
+      function loadJSON(key, fallback) {
+        try {
+          var raw = window.localStorage.getItem(key);
+          if (!raw) return cloneObj(fallback);
+          var parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object') return cloneObj(fallback);
+          return parsed;
+        } catch (e) {
+          return cloneObj(fallback);
+        }
+      }
+
+      function saveJSON(key, value) {
+        try {
+          window.localStorage.setItem(key, JSON.stringify(value));
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function cloneObj(obj) {
+        return JSON.parse(JSON.stringify(obj));
+      }
+
+      function normalizeHex(hex) {
+        if (typeof hex !== 'string') return '#007AFF';
+        var m = hex.trim().match(/^#([0-9a-fA-F]{6})$/);
+        return m ? ('#' + m[1].toUpperCase()) : '#007AFF';
+      }
+
+      function hexToRgb(hex) {
+        var n = parseInt(hex.slice(1), 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+
+      function relativeLuminance(rgb) {
+        var chans = rgb.map(function (v) {
+          var s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * chans[0] + 0.7152 * chans[1] + 0.0722 * chans[2];
+      }
+
+      function shadeHex(hex, factor) {
+        var rgb = hexToRgb(hex);
+        return '#' + rgb.map(function (c) {
+          var v = Math.max(0, Math.min(255, Math.round(c * factor)));
+          return v.toString(16).padStart(2, '0');
+        }).join('').toUpperCase();
+      }
+
+      // =====================================================================
+      // 2. CURATED 160-PROMPT LIBRARY (40 PER GROUP, 8 PER DEPTH 1–5)
+      // =====================================================================
+      var RAW_PROMPTS = {
+        public: {
+          1: [
+            ["What's been the best part of your day so far?", "Did you expect that going in, or was it a nice surprise?", "Icebreaker"],
+            ["Are you a coffee person, a tea person, or something else entirely?", "Do you have a go-to order you never get tired of?", "Everyday"],
+            ["Have you tried anything good to eat around here lately?", "What made it stand out—was it a specific dish or the vibe?", "Food"],
+            ["Do you have any fun plans lined up for this weekend?", "Is that a regular tradition or something new you're trying?", "Weekend"],
+            ["What kind of music or podcast has been keeping you company lately?", "How did you first stumble onto it?", "Media"],
+            ["Are you from around here originally, or did something bring you to town?", "What was the biggest adjustment when you first got here?", "Local"],
+            ["What's a small thing that always puts you in a better mood?", "When did you last get to enjoy it?", "Mood"],
+            ["If you had an unexpected free afternoon today, how would you spend it?", "Are you more likely to fill it up or protect the quiet?", "Free Time"]
+          ],
+          2: [
+            ["What's a show, movie, or book you've recommended to someone recently?", "What kind of person do you think enjoys it most?", "Favorites"],
+            ["What's your favorite spot in this neighborhood to unwind?", "Is there a specific time of day it's at its best?", "Local"],
+            ["What's a simple meal you could happily eat every single week?", "Is it something you make yourself or order out?", "Food"],
+            ["Are you more of an early bird or a night owl?", "Has that always been true for you, or did it shift over time?", "Routines"],
+            ["What's the best trip or day-out you've taken in the past year?", "What moment from it still sticks in your head?", "Travel"],
+            ["What's a hobby or skill you've picked up—or want to pick up—just for fun?", "What drew you to it in the first place?", "Hobbies"],
+            ["Do you prefer spontaneous plans or having things on the calendar?", "When did spontaneity actually turn out way better than planning?", "Style"],
+            ["What's a tiny everyday convenience you'd genuinely miss if it disappeared?", "How did you manage before you started using it?", "Everyday"]
+          ],
+          3: [
+            ["What's something you got surprisingly nerdy about once you learned a little more?", "What detail about it surprised you most?", "Curiosity"],
+            ["If you could instantly become fluent in another skill or language, which would you pick?", "What's the very first thing you'd do with it?", "Imagination"],
+            ["What's a place you visited that felt completely different from what you expected?", "What gave you that first impression before you went?", "Travel"],
+            ["What kind of work or project makes you lose track of time?", "Is it the problem-solving part or working with people?", "Flow"],
+            ["What's a tradition—big or small—that you really look forward to each year?", "How did that tradition get started?", "Traditions"],
+            ["Have you changed your mind about anything small or fun recently?", "What finally tipped the scale for you?", "Perspective"],
+            ["What's the most interesting thing you've learned in the last month?", "Where did you come across it?", "Learning"],
+            ["If you hosted a casual dinner with zero stress, what kind of evening would it be?", "What's on the table or playing in the background?", "Hosting"]
+          ],
+          4: [
+            ["Who has been a really positive influence or mentor in your life?", "What's one piece of their advice or example you still carry?", "Mentors"],
+            ["What's a decision you made that felt risky at the time, but worked out?", "What helped you take the leap?", "Turning Points"],
+            ["What does a genuinely recharging weekend look like for you?", "How do you tell when you really need one?", "Balance"],
+            ["What's a chapter of your life that taught you a lot about yourself?", "How would the current you encourage that past version?", "Growth"],
+            ["What's something people are often surprised to learn about you?", "Why do you think people don't guess it at first?", "Stories"],
+            ["When do you feel most at home, wherever you happen to be?", "Is it about the people around you or the environment?", "Belonging"],
+            ["What's a challenge you're proud of having navigated over the last few years?", "What kept you steady while you were in the middle of it?", "Resilience"],
+            ["What kind of kindness from a stranger has stuck with you?", "Did you ever get to pass something similar forward?", "Kindness"]
+          ],
+          5: [
+            ["What's a quiet value you try to live by even when nobody is watching?", "Where do you think that value originally came from?", "Values"],
+            ["Looking back five years, what's the biggest way your priorities have shifted?", "What sparked that shift for you?", "Priorities"],
+            ["What kind of legacy or impression do you hope you leave on the people around you?", "Who showed you what that looks like in real life?", "Purpose"],
+            ["When life feels overwhelming, what grounds you faster than anything else?", "How long did it take you to figure out that works for you?", "Grounding"],
+            ["What's a belief about life that you only really understood through experience?", "What experience made it click?", "Wisdom"],
+            ["What makes a conversation feel truly meaningful to you?", "Do you notice right away when a chat crosses into that space?", "Connection"],
+            ["What are you quietly hoping the next season of your life brings?", "What's one small step toward it you feel good about?", "Future"],
+            ["Who in your life makes it easiest for you to be completely yourself?", "What is it about how they listen or show up?", "Trust"]
+          ]
+        },
+        friends: {
+          1: [
+            ["What's the funniest or most random rabbit hole you went down this week?", "Did you come away with any useless trivia I need to hear?", "Banter"],
+            ["If we had to order food right now and share everything, what's your non-negotiable pick?", "Are you guarding the last bite or splitting it fairly?", "Food"],
+            ["What's an album, game, or show you're embarrassed by how many times you've replayed?", "What makes it your ultimate comfort pick?", "Favorites"],
+            ["What's the best impulse purchase under thirty bucks you've made lately?", "Was it actually useful or just pure joy?", "Finds"],
+            ["If you had to give a ten-minute presentation with zero prep, what topic could you nail?", "What's your opening line?", "Playful"],
+            ["What's a tiny pet peeve that annoys you way more than it logically should?", "When did it last catch you off guard?", "Banter"],
+            ["Which fictional character or group would you want on your trivia team?", "Who's carrying the sports and pop-culture rounds?", "Playful"],
+            ["What's your current go-to song when you need a quick energy boost?", "Do you sing along when nobody's in the car?", "Music"]
+          ],
+          2: [
+            ["What's been the highlight of your week so far, big or small?", "Was it planned or did it just happen?", "Catch-Up"],
+            ["What's something you used to love doing as a kid that you low-key still miss?", "Could we actually try a grown-up version of it sometime?", "Nostalgia"],
+            ["Who's someone you've met recently who had really cool energy?", "What made them memorable?", "People"],
+            ["What's a weekend routine you've dialed in lately that feels awesome?", "How fiercely do you protect it?", "Routines"],
+            ["If we planned a low-key group hangout next month, what sounds most fun right now?", "What makes that better than the usual dinner?", "Plans"],
+            ["What's a movie or series everyone loves that you still haven't seen?", "Are you actually curious or avoiding the hype?", "Media"],
+            ["What's a skill you'd love to learn if time and money didn't matter for six months?", "What would your first amateur project be?", "Hobbies"],
+            ["What's the best meal you've had in the last month?", "Who were you with, and did that make it even better?", "Food"]
+          ],
+          3: [
+            ["What's something you've been overthinking lately that might be simpler than it feels?", "What would you tell me if I were in your shoes?", "Perspective"],
+            ["What's a memory from our friendship—or an old crew—that still makes you laugh?", "What detail of that day do you remember clearest?", "Memories"],
+            ["What's a goal you're quietly working toward right now?", "What's been the trickiest part of staying consistent?", "Goals"],
+            ["How has your idea of a 'good weekend' changed over the last few years?", "Do you miss anything about the old version?", "Growth"],
+            ["What's a piece of advice you got years ago that suddenly makes total sense now?", "Why didn't it land back then?", "Wisdom"],
+            ["If you could swap lives with anyone you know for just one ordinary Tuesday, who and why?", "What part of their day are you most curious about?", "Curiosity"],
+            ["What's something in your life right now that deserves more celebration than you're giving it?", "What's stopping you from enjoying the win?", "Wins"],
+            ["What's a boundary you've gotten better at keeping recently?", "How did people around you react at first?", "Boundaries"]
+          ],
+          4: [
+            ["How are you really doing underneath the usual 'busy, good' answer?", "What's taking up the most mental space this week?", "Check-In"],
+            ["What's a fear or hesitation that's held you back from something you actually want?", "What would make the first step feel safer?", "Honesty"],
+            ["When did you feel most proud of yourself in the last year?", "Did anyone else even know how big a deal that was?", "Pride"],
+            ["What kind of friend are you trying to be more of right now?", "Where does that feel easy versus hard?", "Friendship"],
+            ["What's a hard lesson from your twenties or earlier life that reshaped you?", "What good thing eventually grew out of it?", "Lessons"],
+            ["Where in your life do you feel the gap between who you are and who you want to be?", "What's one small thing closing that gap?", "Reflection"],
+            ["What's something you wish friends checked in on you about more often?", "How can I be better at showing up for that?", "Support"],
+            ["When was the last time you felt genuinely surprised by your own strength?", "What got you through that moment?", "Strength"]
+          ],
+          5: [
+            ["What's a truth about yourself you've only recently been willing to admit out loud?", "How did it feel once you named it?", "Vulnerability"],
+            ["When you feel lonely or misunderstood, what does that usually look like for you?", "What actually helps when you're in that headspace?", "Connection"],
+            ["What's a dream you quietly shelved because it felt too impractical—and does part of you still want it?", "If you revisited a tiny piece of it, what would that look like?", "Dreams"],
+            ["Who have you forgiven—or still struggle to forgive—and what has that carried?", "What would letting the weight down feel like?", "Healing"],
+            ["What part of getting older feels unexpectedly good, and what part scares you a little?", "How do you want us to stay close through those changes?", "Life"],
+            ["If you could tell your closest friends one honest thing without any awkwardness, what would it be?", "What keeps you from saying it on a normal day?", "Trust"],
+            ["What do you think people misunderstand most about your inner world?", "How does it feel when someone finally gets it right?", "Being Seen"],
+            ["Looking at your life right now, what are you most grateful for that you don't say enough?", "Who deserves to hear that from you soon?", "Gratitude"]
+          ]
+        },
+        family: {
+          1: [
+            ["What's the best thing you ate or cooked this week?", "Do you have the recipe, or was it pure improvisation?", "Food"],
+            ["Have you watched or read anything fun lately that you'd recommend?", "What hooked you about it?", "Media"],
+            ["What's been the brightest little moment of your week so far?", "Did anything funny happen along the way?", "Check-In"],
+            ["If our family had a signature dish that represents us, what would it be?", "Who actually makes it best?", "Traditions"],
+            ["What's a small project around the house or yard you've been tinkering with?", "How's it turning out compared to the plan?", "Everyday"],
+            ["Are you planning any fun day trips or outings soon?", "What's been on your wish list to visit?", "Plans"],
+            ["What song instantly takes you back to an old family road trip?", "Who was always in charge of the music?", "Nostalgia"],
+            ["What's a new habit or little routine you've been enjoying lately?", "What made you start it?", "Routines"]
+          ],
+          2: [
+            ["What's a funny family story from years ago that still makes you grin?", "Does everyone tell that story the same way?", "Memories"],
+            ["What was your favorite part of growing up where you did?", "Is that spot still there today?", "Roots"],
+            ["Who in the family are you most like in small everyday habits?", "When did you first notice that similarity?", "Family Ties"],
+            ["What holiday or family gathering from the past stands out most in your memory?", "What made that one feel extra special?", "Holidays"],
+            ["What's something you learned from a parent or grandparent that you still use?", "Do you ever catch yourself sounding just like them?", "Wisdom"],
+            ["What's a hobby or interest you'd love for us to do together sometime?", "When could we actually put it on the calendar?", "Togetherness"],
+            ["What's a place from our family history you'd love to revisit together?", "What would you want to show everyone first?", "Roots"],
+            ["What's been keeping you energized lately outside of regular chores and work?", "How do you carve out time for it?", "Energy"]
+          ],
+          3: [
+            ["What's something about your younger years that I probably don't know yet?", "What were you most into back then?", "Stories"],
+            ["What was a turning point that changed the direction of your life or career?", "How did it feel before everything settled?", "Journey"],
+            ["What family tradition means the most to you, and why?", "Is there a new tradition you'd love to start?", "Traditions"],
+            ["Who outside the immediate family felt like family to you growing up?", "What did they bring into your life?", "Belonging"],
+            ["What's a challenge you navigated in your twenties or thirties that shaped you?", "What helped you figure things out?", "Growth"],
+            ["If you could sit down for coffee with one ancestor, who would you pick?", "What's the very first question you'd ask them?", "Heritage"],
+            ["What's something you've changed your mind about as the years have gone by?", "What opened your eyes to a different view?", "Perspective"],
+            ["What does a really good, restful Sunday look like for you right now?", "How close does your usual week get to that?", "Balance"]
+          ],
+          4: [
+            ["What's a sacrifice someone in our family made that you appreciate more now than ever?", "Have you ever told them how much it meant?", "Gratitude"],
+            ["What's a quality you admire in another family member that you rarely say out loud?", "Why does that quality stand out to you?", "Appreciation"],
+            ["When did you feel most proud of our family—or of how we showed up for each other?", "What about that moment still warms you?", "Pride"],
+            ["What's something you wish we talked about more openly as a family?", "What would make it easier to start that conversation?", "Openness"],
+            ["What season of life are you in right now, and how does it honestly feel?", "How can the family support you best in this season?", "Support"],
+            ["What's a mistake or rough patch that taught you how to love people better?", "How did it soften or steady you?", "Wisdom"],
+            ["What memory of us together do you hope you never forget?", "What makes that memory so vivid?", "Memories"],
+            ["What are you hoping for most for the younger—or next—generation in our family?", "What example do you hope we set for them?", "Future"]
+          ],
+          5: [
+            ["What do you want to make sure is never left unsaid between us?", "How does it feel to put that into words right now?", "Heartfelt"],
+            ["When you think about your life so far, what are you deepest-down proudest of?", "Who helped make that possible?", "Legacy"],
+            ["What's a hard season in your life that you carried quietly, and what did you learn from it?", "What do you wish someone had understood back then?", "Vulnerability"],
+            ["How do you feel most loved and appreciated by the people closest to you?", "Do we get that right often enough?", "Love"],
+            ["What values or stories from our family do you most hope live on for decades?", "Why do those matter so deeply to you?", "Legacy"],
+            ["Is there anything from the past between family members you'd love to see healed or softened?", "What small grace could help begin that?", "Healing"],
+            ["What scares or worries you a little about the years ahead—and what gives you peace?", "How can we walk through that together?", "Trust"],
+            ["If you could thank one person in our family for shaping who you are today, what would you say?", "Can we make sure they hear that soon?", "Gratitude"]
+          ]
+        },
+        wife: {
+          1: [
+            ["What's one small thing today that made you smile—or could make tonight better?", "Want me to handle something off your plate tonight?", "Daily Check-In"],
+            ["If we escaped for a spontaneous two-hour date right now, where are we going?", "Are we dressing up or staying totally cozy?", "Date Night"],
+            ["What's been living rent-free in your head today in a funny or random way?", "Was there a moment you wanted to text me about right away?", "Playful"],
+            ["On a scale from 'couch burrito' to 'let's go out', what's your energy level tonight?", "What's the ideal snack or drink to match that mood?", "Evening"],
+            ["What's a tiny detail about our week that you're secretly looking forward to?", "How can we make that moment even better?", "Week Ahead"],
+            ["If you could teleport us for just one meal tonight, what are we eating?", "Who's ordering dessert for the table?", "Food"],
+            ["What's a song or show vibe that matches how your day felt?", "Do you want to lean into it or completely switch gears?", "Mood"],
+            ["What's something funny you noticed today that nobody else probably caught?", "Give me the full play-by-play!", "Banter"]
+          ],
+          2: [
+            ["What's a little moment between us recently that made you feel extra happy?", "Did I even realize how much that landed for you?", "Warmth"],
+            ["If we planned a no-agenda Saturday together soon, what would the morning look like?", "What's the one rule for keeping it completely relaxing?", "Weekend"],
+            ["What's a fun skill, trip, or weird hobby we should try together this year?", "Are we going to be competitive about it or just laugh?", "Adventure"],
+            ["What's an old date or trip of ours you'd love to recreate sometime?", "What part of that memory still feels like magic?", "Nostalgia"],
+            ["What's something I do that always makes you laugh even when you're trying not to?", "When did it last catch you off guard?", "Playful"],
+            ["If we had a completely free house and zero chores for a night, how are we spending it?", "Do we start with music, a movie, or just talking?", "Cozy"],
+            ["What's a small household upgrade or ritual that would make our mornings sweeter?", "Could we test it out tomorrow?", "Home"],
+            ["What's a side of your personality lately that you feel like is coming back out?", "What's bringing that out in you?", "Discovery"]
+          ],
+          3: [
+            ["What's something you've been curious about lately that we haven't talked about yet?", "What first sparked your interest in it?", "Curiosity"],
+            ["When do you feel most like yourself right now?", "How can I protect more space for that version of you?", "Knowing You"],
+            ["What's one thing you're quietly proud of handling well this month?", "How can we celebrate it properly?", "Wins"],
+            ["How has your idea of a perfect life together evolved since we first met?", "What part turned out even better than you pictured?", "Us"],
+            ["What's a dream destination or chapter you keep picturing for us down the road?", "What would a Tuesday look like there?", "Dreams"],
+            ["What part of my day or inner world are you curious to hear more about?", "Ask me anything—no rush!", "Turnaround"],
+            ["What's a small stressor lately that's bigger in your head than it looks from the outside?", "Do you want solutions, or just me listening right now?", "Teamwork"],
+            ["What's a compliment or kind word you got recently that really meant something?", "Why did that one hit home?", "Affirmation"]
+          ],
+          4: [
+            ["How has your heart been feeling this week—really, beneath the schedule?", "What's been heaviest, and what's felt most comforting?", "Heart Check"],
+            ["What's one way I've made you feel deeply loved or supported lately?", "How can I do more of that in ways you actually notice?", "Love"],
+            ["Is there anything you've been needing more of from me—time, touch, help, or patience?", "What would that look like in a really practical way this week?", "Care"],
+            ["What's a dream or personal goal of yours you want me cheering louder for?", "What's the next small step I can back you up on?", "Partnership"],
+            ["When did you feel closest to me recently?", "What was happening in that moment that made us feel so connected?", "Closeness"],
+            ["What's a worry about our future or life right now that you carry quietly?", "How does it feel to set that down between us?", "Honesty"],
+            ["What version of us—years from now—makes you smile when you picture it?", "What habits today are building toward that couple?", "Future Us"],
+            ["When you're having a rough day, what's the fastest way I can help you exhale?", "Is there anything I do to help that accidentally misses the mark?", "Understanding"]
+          ],
+          5: [
+            ["What is something about you right now that you most want me to truly see and understand?", "Do you feel like I've been seeing that clearly lately?", "Being Seen"],
+            ["Looking back at our whole journey together, what moment changed you most deeply?", "What did we learn about each other in that season?", "Our Story"],
+            ["What's a fear or vulnerability you rarely say out loud because you try to stay strong?", "How can I hold space for that gently with you?", "Vulnerability"],
+            ["In what ways do you feel safest with me—and is there anywhere you want us to grow even safer?", "What builds that kind of safety for you?", "Trust"],
+            ["If you wrote a love note to the us of five years ago, what would you thank them for?", "What would surprise them most about where we are now?", "Gratitude"],
+            ["What kind of intimacy—emotional, playful, quiet, or physical—are you craving most lately?", "How can we prioritize that without waiting for a 'perfect' day?", "Intimacy"],
+            ["What is one thing you never want me to forget about how much you love me or our life?", "What reminds you of that even on ordinary days?", "Devotion"],
+            ["As we grow older together, what kind of home and feeling do you want us to keep creating?", "What matters most between us when everything else gets noisy?", "Forever"]
+          ]
+        }
+      };
+
+      var PROMPTS = [];
+      var PROMPT_MAP = Object.create(null);
+
+      (function buildPromptCatalog() {
+        var groupKeys = ['public', 'friends', 'family', 'wife'];
+        for (var g = 0; g < groupKeys.length; g++) {
+          var grp = groupKeys[g];
+          for (var d = 1; d <= 5; d++) {
+            var rows = RAW_PROMPTS[grp][d];
+            for (var i = 0; i < rows.length; i++) {
+              var id = grp + '_' + d + '_' + (i + 1);
+              var item = {
+                id: id,
+                group: grp,
+                depth: d,
+                text: rows[i][0],
+                followUp: rows[i][1],
+                tag: rows[i][2],
+                custom: false
+              };
+              PROMPTS.push(item);
+              PROMPT_MAP[id] = item;
+            }
+          }
+        }
+      })();
+
+      // =====================================================================
+      // 3. APP RUNTIME STATE
+      // =====================================================================
+      var settings = Object.assign({}, DEFAULT_SETTINGS, loadJSON(KEYS.SETTINGS, DEFAULT_SETTINGS));
+      settings.theme = (settings.theme === 'light' || settings.theme === 'dark' || settings.theme === 'auto') ? settings.theme : 'auto';
+      settings.accent = normalizeHex(settings.accent);
+      if (!settings.defaultGroup) settings.defaultGroup = 'last';
+
+      var appState = Object.assign({}, DEFAULT_STATE, loadJSON(KEYS.STATE, DEFAULT_STATE));
+      if (!GROUPS[appState.selectedGroup]) appState.selectedGroup = 'public';
+      if (settings.defaultGroup !== 'last' && GROUPS[settings.defaultGroup]) {
+        appState.selectedGroup = settings.defaultGroup;
+      }
+      appState.depth = Math.max(1, Math.min(5, Number(appState.depth) || 2));
+      if (!appState.scrollByTab || typeof appState.scrollByTab !== 'object') {
+        appState.scrollByTab = { spark: 0, library: 0, log: 0, settings: 0 };
+      }
+      if (!['spark', 'library', 'log', 'settings'].includes(appState.activeTab)) {
+        appState.activeTab = 'spark';
+      }
+
+      var appData = Object.assign({}, DEFAULT_DATA, loadJSON(KEYS.DATA, DEFAULT_DATA));
+      if (!Array.isArray(appData.savedIds)) appData.savedIds = [];
+      if (!Array.isArray(appData.askedLog)) appData.askedLog = [];
+      if (!Array.isArray(appData.customPrompts)) appData.customPrompts = [];
+
+      function rebuildCustomPromptIndex() {
+        Object.keys(PROMPT_MAP).forEach(function (k) {
+          if (PROMPT_MAP[k] && PROMPT_MAP[k].custom) {
+            delete PROMPT_MAP[k];
+          }
+        });
+        appData.customPrompts.forEach(function (cp) {
+          if (cp && cp.id) {
+            PROMPT_MAP[cp.id] = Object.assign({}, cp, { custom: true });
+          }
+        });
+      }
+      rebuildCustomPromptIndex();
+
+      function getAllPrompts() {
+        return PROMPTS.concat(appData.customPrompts.map(function (cp) {
+          return Object.assign({}, cp, { custom: true });
+        }));
+      }
+
+      // Session-only deck & back stack
+      var deckQueues = Object.create(null);
+      var sessionHistory = [];
+      var sessionPos = -1;
+      var followUpOpen = !!settings.autoExpandFollowUp;
+
+      // Library filter state
+      var libSubTab = 'saved';
+      var libSearch = '';
+      var libGroupFilter = 'all';
+      var libDepthFilter = 'all';
+
+      // Wake Lock & SW refs
+      var wakeLockSentinel = null;
+      var swRegistration = null;
+      var swActiveVersion = 'v1.0.0';
+      var toastTimer = null;
+
+      // =====================================================================
+      // 4. DOM REFERENCES
+      // =====================================================================
+      var dom = {
+        headerTitle: document.getElementById('header-title'),
+        headerSubtitle: document.getElementById('header-subtitle'),
+        btnHeaderAdd: document.getElementById('btn-header-add'),
+        groupSegmented: document.getElementById('group-segmented'),
+        depthSlider: document.getElementById('depth-slider'),
+        depthBadge: document.getElementById('depth-badge'),
+        depthStops: document.getElementById('depth-stops'),
+        depthHint: document.getElementById('depth-hint'),
+        toggleHideAsked: document.getElementById('toggle-hide-asked'),
+        toggleDepthRange: document.getElementById('toggle-depth-range'),
+        deckCount: document.getElementById('deck-count'),
+        promptStage: document.getElementById('prompt-stage'),
+        promptCard: document.getElementById('prompt-card'),
+        promptBadges: document.getElementById('prompt-badges'),
+        promptQuestion: document.getElementById('prompt-question'),
+        btnCopyPrompt: document.getElementById('btn-copy-prompt'),
+        btnFollowupToggle: document.getElementById('btn-followup-toggle'),
+        followupBody: document.getElementById('followup-body'),
+        followupQuestion: document.getElementById('followup-question'),
+        followupTip: document.getElementById('followup-tip'),
+        btnPrev: document.getElementById('btn-prev'),
+        btnSave: document.getElementById('btn-save'),
+        btnAsked: document.getElementById('btn-asked'),
+        btnNext: document.getElementById('btn-next'),
+
+        libSubtabs: document.getElementById('lib-subtabs'),
+        libSearch: document.getElementById('lib-search'),
+        btnLibAdd: document.getElementById('btn-lib-add'),
+        libGroupChips: document.getElementById('lib-group-chips'),
+        libDepthChips: document.getElementById('lib-depth-chips'),
+        libList: document.getElementById('lib-list'),
+
+        statTotalAsked: document.getElementById('stat-total-asked'),
+        statWeekAsked: document.getElementById('stat-week-asked'),
+        statSavedCount: document.getElementById('stat-saved-count'),
+        groupProgressList: document.getElementById('group-progress-list'),
+        btnResetAllAsked: document.getElementById('btn-reset-all-asked'),
+        askedHistoryList: document.getElementById('asked-history-list'),
+
+        themeSegmented: document.getElementById('theme-segmented'),
+        accentSwatches: document.getElementById('accent-swatches'),
+        accentCustomInput: document.getElementById('accent-custom-input'),
+        btnResetAccent: document.getElementById('btn-reset-accent'),
+        prefDefaultGroup: document.getElementById('pref-default-group'),
+        prefAutoAdvance: document.getElementById('pref-auto-advance'),
+        prefAutoFollowup: document.getElementById('pref-auto-followup'),
+        prefWakeLock: document.getElementById('pref-wake-lock'),
+        wakelockSub: document.getElementById('wakelock-sub'),
+        btnExportJson: document.getElementById('btn-export-json'),
+        btnImportJson: document.getElementById('btn-import-json'),
+        importFileInput: document.getElementById('import-file-input'),
+        swStatusText: document.getElementById('sw-status-text'),
+        networkDot: document.getElementById('network-dot'),
+        networkLabel: document.getElementById('network-label'),
+        btnCheckUpdate: document.getElementById('btn-check-update'),
+        btnForceRefresh: document.getElementById('btn-force-refresh'),
+        btnEraseAll: document.getElementById('btn-erase-all'),
+        installTipCard: document.getElementById('install-tip-card'),
+
+        promptDialog: document.getElementById('prompt-dialog'),
+        promptDialogTitle: document.getElementById('prompt-dialog-title'),
+        promptForm: document.getElementById('prompt-form'),
+        btnClosePromptDialog: document.getElementById('btn-close-prompt-dialog'),
+        formPromptId: document.getElementById('form-prompt-id'),
+        formPromptGroup: document.getElementById('form-prompt-group'),
+        formPromptDepth: document.getElementById('form-prompt-depth'),
+        formPromptText: document.getElementById('form-prompt-text'),
+        formPromptFollowup: document.getElementById('form-prompt-followup'),
+        formPromptTag: document.getElementById('form-prompt-tag'),
+
+        confirmDialog: document.getElementById('confirm-dialog'),
+        confirmTitle: document.getElementById('confirm-title'),
+        confirmMessage: document.getElementById('confirm-message'),
+        btnConfirmCancel: document.getElementById('btn-confirm-cancel'),
+        btnConfirmOk: document.getElementById('btn-confirm-ok'),
+
+        toastHost: document.getElementById('toast-host'),
+        toastPill: document.getElementById('toast-pill')
+      };
+
+      // =====================================================================
+      // 5. TOAST & CONFIRMATION HELPERS
+      // =====================================================================
+      function showToast(msg) {
+        dom.toastPill.textContent = msg;
+        dom.toastHost.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          dom.toastHost.classList.remove('show');
+        }, 2300);
+      }
+
+      var pendingConfirmCallback = null;
+      function openConfirm(title, message, okLabel, onConfirm) {
+        dom.confirmTitle.textContent = title;
+        dom.confirmMessage.textContent = message;
+        dom.btnConfirmOk.textContent = okLabel || 'Confirm';
+        pendingConfirmCallback = onConfirm;
+        if (typeof dom.confirmDialog.showModal === 'function') {
+          dom.confirmDialog.showModal();
+        } else {
+          if (window.confirm(message)) {
+            onConfirm();
+          }
+        }
+      }
+
+      dom.btnConfirmCancel.addEventListener('click', function () {
+        pendingConfirmCallback = null;
+        dom.confirmDialog.close();
+      });
+
+      dom.btnConfirmOk.addEventListener('click', function () {
+        var cb = pendingConfirmCallback;
+        pendingConfirmCallback = null;
+        dom.confirmDialog.close();
+        if (typeof cb === 'function') cb();
+      });
+
+      // =====================================================================
+      // 6. DYNAMIC 512x512 PNG ICON & INLINE WEB APP MANIFEST
+      // =====================================================================
+      function isDarkModeActive() {
+        if (settings.theme === 'dark') return true;
+        if (settings.theme === 'light') return false;
+        return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      }
+
+      function generateAppIconAndManifest(accentHex, isDark) {
+        try {
+          var size = 512;
+          var canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          var ctx = canvas.getContext('2d');
+          if (!ctx) return;
+
+          // Full-bleed gradient background (iOS clips corners automatically)
+          var grad = ctx.createLinearGradient(0, 0, size, size);
+          grad.addColorStop(0, shadeHex(accentHex, 1.12));
+          grad.addColorStop(1, shadeHex(accentHex, 0.72));
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, size, size);
+
+          // Soft top-right ambient glow
+          var glow = ctx.createRadialGradient(390, 110, 20, 390, 110, 280);
+          glow.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+          glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(0, 0, size, size);
+
+          // Back speech bubble (subtle frosted)
+          ctx.save();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+          drawRoundedBubble(ctx, 198, 128, 214, 152, 48, 'right');
+          ctx.fill();
+          ctx.restore();
+
+          // Front primary speech bubble
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.20)';
+          ctx.shadowBlur = 26;
+          ctx.shadowOffsetY = 12;
+          ctx.fillStyle = '#FFFFFF';
+          drawRoundedBubble(ctx, 98, 184, 260, 186, 56, 'left');
+          ctx.fill();
+          ctx.restore();
+
+          // 4-point spark star inside primary bubble
+          ctx.save();
+          ctx.fillStyle = accentHex;
+          drawSparkStar(ctx, 228, 276, 48, 17);
+          ctx.fill();
+          ctx.restore();
+
+          var dataUrl = canvas.toDataURL('image/png');
+          var appleIcon = document.getElementById('apple-touch-icon');
+          var favIcon = document.getElementById('favicon-link');
+          if (appleIcon) appleIcon.setAttribute('href', dataUrl);
+          if (favIcon) favIcon.setAttribute('href', dataUrl);
+
+          var baseHref = new URL('./', window.location.href).href;
+          var manifestObj = {
+            name: 'Talk',
+            short_name: 'Talk',
+            description: 'Personal conversation starters across Public, Friends, Family, and Wife.',
+            start_url: baseHref,
+            scope: baseHref,
+            display: 'standalone',
+            orientation: 'portrait',
+            background_color: isDark ? '#000000' : '#F2F2F7',
+            theme_color: isDark ? '#000000' : '#F2F2F7',
+            icons: [
+              {
+                src: dataUrl,
+                sizes: '512x512',
+                type: 'image/png',
+                purpose: 'any maskable'
+              }
+            ]
+          };
+
+          var manifestLink = document.getElementById('app-manifest');
+          if (manifestLink) {
+            manifestLink.setAttribute(
+              'href',
+              'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifestObj))
+            );
+          }
+        } catch (e) {}
+      }
+
+      function drawRoundedBubble(ctx, x, y, w, h, r, tailSide) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        if (tailSide === 'right') {
+          ctx.lineTo(x + w - 28, y + h);
+          ctx.lineTo(x + w - 6, y + h + 30);
+          ctx.lineTo(x + w - 66, y + h);
+        }
+        if (tailSide === 'left') {
+          ctx.lineTo(x + 74, y + h);
+          ctx.lineTo(x + 14, y + h + 36);
+          ctx.lineTo(x + 34, y + h);
+        }
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      function drawSparkStar(ctx, cx, cy, outerR, innerR) {
+        ctx.beginPath();
+        for (var i = 0; i < 8; i++) {
+          var angle = (Math.PI / 4) * i - Math.PI / 2;
+          var rad = i % 2 === 0 ? outerR : innerR;
+          var px = cx + Math.cos(angle) * rad;
+          var py = cy + Math.sin(angle) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      }
+
+      function applyThemeAndAccent(skipIconRegen) {
+        var root = document.documentElement;
+        root.dataset.theme = settings.theme;
+        var rgb = hexToRgb(settings.accent);
+        var fg = relativeLuminance(rgb) > 0.42 ? '#111111' : '#FFFFFF';
+        root.style.setProperty('--accent', settings.accent);
+        root.style.setProperty('--accent-rgb', rgb.join(', '));
+        root.style.setProperty('--accent-fg', fg);
+
+        var isDark = isDarkModeActive();
+        var metaTheme = document.getElementById('meta-theme-color');
+        if (metaTheme) {
+          metaTheme.setAttribute('content', isDark ? '#000000' : '#F2F2F7');
+        }
+
+        if (!skipIconRegen) {
+          generateAppIconAndManifest(settings.accent, isDark);
+        }
+      }
+
+      // =====================================================================
+      // 7. DECK & PROMPT LOGIC
+      // =====================================================================
+      function isAsked(promptId) {
+        for (var i = 0; i < appData.askedLog.length; i++) {
+          if (appData.askedLog[i].id === promptId) return true;
+        }
+        return false;
+      }
+
+      function isSaved(promptId) {
+        return appData.savedIds.indexOf(promptId) !== -1;
+      }
+
+      function getBucketKey() {
+        return [
+          appState.selectedGroup,
+          appState.depth,
+          appState.depthRange ? 'range' : 'exact',
+          appState.hideAsked ? 'fresh' : 'all'
+        ].join(':');
+      }
+
+      function getFilteredCandidates(ignoreAskedFilter) {
+        var all = getAllPrompts();
+        var targetDepth = appState.depth;
+        return all.filter(function (p) {
+          if (p.group !== appState.selectedGroup) return false;
+          if (appState.depthRange) {
+            if (Math.abs(p.depth - targetDepth) > 1) return false;
+          } else {
+            if (p.depth !== targetDepth) return false;
+          }
+          if (!ignoreAskedFilter && appState.hideAsked && isAsked(p.id)) {
+            return false;
+          }
+          return true;
+        });
+      }
+
+      function shuffleArray(arr) {
+        var copy = arr.slice();
+        for (var i = copy.length - 1; i > 0; i--) {
+          var j = Math.floor(Math.random() * (i + 1));
+          var tmp = copy[i];
+          copy[i] = copy[j];
+          copy[j] = tmp;
+        }
+        return copy;
+      }
+
+      function pickPromptFromDeck(avoidId) {
+        var candidates = getFilteredCandidates(false);
+        var fallbackUsed = false;
+        if (candidates.length === 0) {
+          candidates = getFilteredCandidates(true);
+          fallbackUsed = true;
+        }
+        if (candidates.length === 0) return null;
+
+        var key = getBucketKey() + (fallbackUsed ? ':fallback' : '');
+        var validSet = Object.create(null);
+        candidates.forEach(function (c) { validSet[c.id] = true; });
+
+        var queue = (deckQueues[key] || []).filter(function (id) { return validSet[id]; });
+        if (queue.length === 0) {
+          queue = shuffleArray(candidates.map(function (c) { return c.id; }));
+          if (queue.length > 1 && queue[0] === avoidId) {
+            var first = queue.shift();
+            queue.push(first);
+          }
+        }
+
+        var nextId = queue.shift();
+        deckQueues[key] = queue;
+        return PROMPT_MAP[nextId] || candidates[0];
+      }
+
+      function ensureCurrentPrompt() {
+        var current = appState.currentPromptId ? PROMPT_MAP[appState.currentPromptId] : null;
+        var candidates = getFilteredCandidates(false);
+        var pool = candidates.length > 0 ? candidates : getFilteredCandidates(true);
+        var matchesPool = current && pool.some(function (p) { return p.id === current.id; });
+
+        if (!matchesPool) {
+          var next = pickPromptFromDeck(appState.currentPromptId);
+          appState.currentPromptId = next ? next.id : null;
+          saveJSON(KEYS.STATE, appState);
+        }
+
+        if (appState.currentPromptId && sessionHistory.length === 0) {
+          sessionHistory.push(appState.currentPromptId);
+          sessionPos = 0;
+        }
+      }
+
+      function advanceToNextPrompt(animate) {
+        var next = pickPromptFromDeck(appState.currentPromptId);
+        if (!next) return;
+        appState.currentPromptId = next.id;
+        if (sessionPos < sessionHistory.length - 1) {
+          sessionHistory = sessionHistory.slice(0, sessionPos + 1);
+        }
+        if (sessionHistory[sessionHistory.length - 1] !== next.id) {
+          sessionHistory.push(next.id);
+        }
+        sessionPos = sessionHistory.length - 1;
+        followUpOpen = !!settings.autoExpandFollowUp;
+        saveJSON(KEYS.STATE, appState);
+        renderSpark(animate);
+      }
+
+      function goToPreviousPrompt() {
+        if (sessionPos <= 0) return;
+        sessionPos -= 1;
+        var prevId = sessionHistory[sessionPos];
+        if (PROMPT_MAP[prevId]) {
+          appState.currentPromptId = prevId;
+          followUpOpen = !!settings.autoExpandFollowUp;
+          saveJSON(KEYS.STATE, appState);
+          renderSpark(true);
+        }
+      }
+
+      function openPromptInSpark(promptId) {
+        var prompt = PROMPT_MAP[promptId];
+        if (!prompt) return;
+        appState.selectedGroup = prompt.group;
+        appState.depth = prompt.depth;
+        appState.currentPromptId = prompt.id;
+        if (appState.hideAsked && isAsked(prompt.id)) {
+          appState.hideAsked = false;
+        }
+        sessionHistory.push(prompt.id);
+        sessionPos = sessionHistory.length - 1;
+        followUpOpen = !!settings.autoExpandFollowUp;
+        saveJSON(KEYS.STATE, appState);
+        switchTab('spark');
+        renderSpark(true);
+      }
+
+      // =====================================================================
+      // 8. RENDERING FUNCTIONS
+      // =====================================================================
+      function renderSpark(animate) {
+        ensureCurrentPrompt();
+
+        // Update group segmented control
+        var grpBtns = dom.groupSegmented.querySelectorAll('.seg-btn');
+        grpBtns.forEach(function (btn) {
+          var active = btn.dataset.group === appState.selectedGroup;
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+
+        // Update slider & depth labels
+        var d = appState.depth;
+        dom.depthSlider.value = String(d);
+        dom.depthSlider.style.setProperty('--slider-pct', ((d - 1) / 4 * 100) + '%');
+        dom.depthBadge.textContent = 'Level ' + d + ' · ' + DEPTH_META[d].name;
+
+        var stopBtns = dom.depthStops.querySelectorAll('.depth-stop-btn');
+        stopBtns.forEach(function (btn) {
+          btn.classList.toggle('active', Number(btn.dataset.depth) === d);
+        });
+
+        dom.depthHint.textContent =
+          (GROUP_DEPTH_HINTS[appState.selectedGroup] && GROUP_DEPTH_HINTS[appState.selectedGroup][d]) ||
+          DEPTH_META[d].hint;
+
+        dom.toggleHideAsked.classList.toggle('active', !!appState.hideAsked);
+        dom.toggleHideAsked.setAttribute('aria-pressed', appState.hideAsked ? 'true' : 'false');
+        dom.toggleDepthRange.classList.toggle('active', !!appState.depthRange);
+        dom.toggleDepthRange.setAttribute('aria-pressed', appState.depthRange ? 'true' : 'false');
+
+        // Deck remaining count
+        var freshPool = getFilteredCandidates(false);
+        var fullPool = getFilteredCandidates(true);
+        if (appState.hideAsked && freshPool.length === 0 && fullPool.length > 0) {
+          dom.deckCount.textContent = 'All ' + fullPool.length + ' asked · Reset filter';
+          dom.deckCount.classList.add('clickable');
+        } else {
+          dom.deckCount.textContent = freshPool.length + ' of ' + fullPool.length + ' ready';
+          dom.deckCount.classList.remove('clickable');
+        }
+
+        // Render card
+        var prompt = appState.currentPromptId ? PROMPT_MAP[appState.currentPromptId] : null;
+        if (!prompt) {
+          dom.promptBadges.innerHTML = '';
+          dom.promptQuestion.textContent = 'No prompts match this filter yet.';
+          dom.followupQuestion.textContent = '';
+          dom.followupTip.textContent = '';
+          dom.btnSave.disabled = true;
+          dom.btnAsked.disabled = true;
+          dom.btnCopyPrompt.disabled = true;
+          return;
+        }
+
+        dom.btnSave.disabled = false;
+        dom.btnAsked.disabled = false;
+        dom.btnCopyPrompt.disabled = false;
+
+        if (animate) {
+          dom.promptCard.classList.remove('card-enter');
+          void dom.promptCard.offsetWidth;
+          dom.promptCard.classList.add('card-enter');
+        }
+
+        dom.promptBadges.innerHTML = '';
+        var grpBadge = document.createElement('span');
+        grpBadge.className = 'badge group-badge';
+        grpBadge.textContent = GROUPS[prompt.group].label;
+        dom.promptBadges.appendChild(grpBadge);
+
+        var dotsWrap = document.createElement('span');
+        dotsWrap.className = 'depth-dots';
+        dotsWrap.setAttribute('aria-label', 'Depth ' + prompt.depth + ' of 5');
+        for (var i = 1; i <= 5; i++) {
+          var dot = document.createElement('span');
+          dot.className = 'depth-dot' + (i <= prompt.depth ? ' filled' : '');
+          dotsWrap.appendChild(dot);
+        }
+        dom.promptBadges.appendChild(dotsWrap);
+
+        if (prompt.tag) {
+          var tagBadge = document.createElement('span');
+          tagBadge.className = 'badge';
+          tagBadge.textContent = prompt.tag;
+          dom.promptBadges.appendChild(tagBadge);
+        }
+
+        if (isAsked(prompt.id)) {
+          var askedBadge = document.createElement('span');
+          askedBadge.className = 'badge asked-badge';
+          askedBadge.textContent = 'Asked ✓';
+          dom.promptBadges.appendChild(askedBadge);
+        }
+
+        dom.promptQuestion.textContent = prompt.text;
+        dom.followupQuestion.textContent = prompt.followUp || 'Ask what stood out most to them about that.';
+        dom.followupTip.textContent = getSituationalTip(prompt.group, prompt.depth);
+
+        dom.btnFollowupToggle.setAttribute('aria-expanded', followUpOpen ? 'true' : 'false');
+        dom.followupBody.hidden = !followUpOpen;
+
+        // Action bar states
+        dom.btnPrev.disabled = sessionPos <= 0;
+        var saved = isSaved(prompt.id);
+        var asked = isAsked(prompt.id);
+        dom.btnSave.classList.toggle('is-saved', saved);
+        dom.btnSave.querySelector('span').textContent = saved ? 'Saved' : 'Save';
+        dom.btnAsked.classList.toggle('is-asked', asked);
+        dom.btnAsked.querySelector('span').textContent = asked ? 'Asked ✓' : 'Asked';
+      }
+
+      function getSituationalTip(group, depth) {
+        if (group === 'public') {
+          return depth <= 2
+            ? 'Tip: Share your own quick 1-sentence answer first so there is zero pressure.'
+            : 'Tip: Listen for a concrete detail they mention and echo it back naturally.';
+        }
+        if (group === 'friends') {
+          return depth <= 2
+            ? 'Tip: Great opening for a table—toss it to someone who has been quiet.'
+            : 'Tip: Give them a beat of silence after they finish; the real story often comes second.';
+        }
+        if (group === 'family') {
+          return depth <= 2
+            ? 'Tip: Ask everyone around the room to chime in with their version.'
+            : 'Tip: Follow up with "What did that feel like back then?" to keep the story flowing.';
+        }
+        return depth <= 2
+          ? 'Tip: Put your phone down after asking and enjoy a relaxed laugh together.'
+          : 'Tip: Mirror what you heard without jumping straight to fixing—just stay curious and warm.';
+      }
+
+      function renderLibrary() {
+        var subBtns = dom.libSubtabs.querySelectorAll('.seg-btn');
+        subBtns.forEach(function (b) {
+          b.classList.toggle('active', b.dataset.subtab === libSubTab);
+        });
+
+        dom.libGroupChips.querySelectorAll('.chip-btn').forEach(function (b) {
+          b.classList.toggle('active', b.dataset.libGroup === libGroupFilter);
+        });
+        dom.libDepthChips.querySelectorAll('.chip-btn').forEach(function (b) {
+          b.classList.toggle('active', b.dataset.libDepth === String(libDepthFilter));
+        });
+
+        var q = libSearch.trim().toLowerCase();
+        var items = getAllPrompts().filter(function (p) {
+          if (libSubTab === 'saved' && !isSaved(p.id)) return false;
+          if (libSubTab === 'custom' && !p.custom) return false;
+          if (libGroupFilter !== 'all' && p.group !== libGroupFilter) return false;
+          if (libDepthFilter !== 'all' && p.depth !== Number(libDepthFilter)) return false;
+          if (q) {
+            var hay = (p.text + ' ' + (p.followUp || '') + ' ' + (p.tag || '')).toLowerCase();
+            if (hay.indexOf(q) === -1) return false;
+          }
+          return true;
+        });
+
+        dom.libList.innerHTML = '';
+        if (items.length === 0) {
+          var empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = libSubTab === 'saved'
+            ? 'No saved questions yet. Tap Save on any Spark card to keep your favorites handy.'
+            : (libSubTab === 'custom'
+              ? 'No custom prompts yet. Tap + Add to write your own conversation starters.'
+              : 'No prompts match your search and filters.');
+          dom.libList.appendChild(empty);
+          return;
+        }
+
+        var frag = document.createDocumentFragment();
+        items.forEach(function (p) {
+          var card = document.createElement('div');
+          card.className = 'prompt-row-card';
+
+          var textEl = document.createElement('div');
+          textEl.className = 'prompt-row-text';
+          textEl.textContent = p.text;
+          card.appendChild(textEl);
+
+          if (p.followUp) {
+            var fuEl = document.createElement('div');
+            fuEl.className = 'prompt-row-followup';
+            fuEl.textContent = 'Follow-up: ' + p.followUp;
+            card.appendChild(fuEl);
+          }
+
+          var footer = document.createElement('div');
+          footer.className = 'prompt-row-footer';
+
+          var badges = document.createElement('div');
+          badges.className = 'prompt-badges';
+          var b1 = document.createElement('span');
+          b1.className = 'badge group-badge';
+          b1.textContent = GROUPS[p.group].label + ' · ' + p.depth;
+          badges.appendChild(b1);
+
+          if (p.tag) {
+            var b2 = document.createElement('span');
+            b2.className = 'badge';
+            b2.textContent = p.tag;
+            badges.appendChild(b2);
+          }
+          if (isAsked(p.id)) {
+            var b3 = document.createElement('span');
+            b3.className = 'badge asked-badge';
+            b3.textContent = 'Asked ✓';
+            badges.appendChild(b3);
+          }
+          footer.appendChild(badges);
+
+          var actions = document.createElement('div');
+          actions.className = 'row-actions';
+
+          var starBtn = document.createElement('button');
+          starBtn.type = 'button';
+          var saved = isSaved(p.id);
+          starBtn.className = 'mini-btn' + (saved ? ' active-star' : '');
+          starBtn.textContent = saved ? '★ Saved' : '☆ Save';
+          starBtn.addEventListener('click', function () {
+            toggleSaved(p.id);
+            renderLibrary();
+          });
+          actions.appendChild(starBtn);
+
+          var openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'mini-btn';
+          openBtn.textContent = 'Spark →';
+          openBtn.addEventListener('click', function () {
+            openPromptInSpark(p.id);
+          });
+          actions.appendChild(openBtn);
+
+          if (p.custom) {
+            var editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'mini-btn';
+            editBtn.textContent = 'Edit';
+            editBtn.addEventListener('click', function () {
+              openPromptDialog(p);
+            });
+            actions.appendChild(editBtn);
+
+            var delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'mini-btn danger';
+            delBtn.textContent = 'Delete';
+            delBtn.addEventListener('click', function () {
+              openConfirm(
+                'Delete Custom Prompt',
+                'Remove this custom question from your library?',
+                'Delete',
+                function () {
+                  appData.customPrompts = appData.customPrompts.filter(function (c) { return c.id !== p.id; });
+                  appData.savedIds = appData.savedIds.filter(function (id) { return id !== p.id; });
+                  appData.askedLog = appData.askedLog.filter(function (entry) { return entry.id !== p.id; });
+                  rebuildCustomPromptIndex();
+                  saveJSON(KEYS.DATA, appData);
+                  renderLibrary();
+                  renderSpark(false);
+                  showToast('Custom prompt deleted');
+                }
+              );
+            });
+            actions.appendChild(delBtn);
+          }
+
+          footer.appendChild(actions);
+          card.appendChild(footer);
+          frag.appendChild(card);
+        });
+        dom.libList.appendChild(frag);
+      }
+
+      function renderLog() {
+        var now = Date.now();
+        var weekMs = 7 * 24 * 60 * 60 * 1000;
+        var totalAsked = appData.askedLog.length;
+        var weekAsked = appData.askedLog.filter(function (e) {
+          return (now - e.askedAt) <= weekMs;
+        }).length;
+
+        dom.statTotalAsked.textContent = String(totalAsked);
+        dom.statWeekAsked.textContent = String(weekAsked);
+        dom.statSavedCount.textContent = String(appData.savedIds.length);
+
+        // Progress by group
+        var all = getAllPrompts();
+        var askedSet = Object.create(null);
+        appData.askedLog.forEach(function (e) { askedSet[e.id] = true; });
+
+        dom.groupProgressList.innerHTML = '';
+        ['public', 'friends', 'family', 'wife'].forEach(function (grp) {
+          var totalInGrp = all.filter(function (p) { return p.group === grp; });
+          var askedInGrp = totalInGrp.filter(function (p) { return askedSet[p.id]; }).length;
+          var pct = totalInGrp.length ? Math.round((askedInGrp / totalInGrp.length) * 100) : 0;
+
+          var row = document.createElement('div');
+          row.className = 'progress-row';
+
+          var top = document.createElement('div');
+          top.className = 'progress-top';
+          var nameSpan = document.createElement('span');
+          nameSpan.textContent = GROUPS[grp].label;
+          var countSpan = document.createElement('span');
+          countSpan.style.color = 'var(--text-2)';
+          countSpan.textContent = askedInGrp + ' / ' + totalInGrp.length + ' (' + pct + '%)';
+          top.appendChild(nameSpan);
+          top.appendChild(countSpan);
+
+          var track = document.createElement('div');
+          track.className = 'progress-track';
+          var fill = document.createElement('div');
+          fill.className = 'progress-fill';
+          fill.style.width = pct + '%';
+          track.appendChild(fill);
+
+          row.appendChild(top);
+          row.appendChild(track);
+          dom.groupProgressList.appendChild(row);
+        });
+
+        // Chronological Asked History
+        dom.askedHistoryList.innerHTML = '';
+        if (appData.askedLog.length === 0) {
+          var empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = 'No conversations logged yet. Tap Asked after you try a question to track your progress and jot down memories.';
+          dom.askedHistoryList.appendChild(empty);
+          return;
+        }
+
+        var sorted = appData.askedLog.slice().sort(function (a, b) {
+          return b.askedAt - a.askedAt;
+        });
+
+        var todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
+        var yesterdayStart = new Date(todayStart.getTime() - 86400000);
+
+        var lastBucket = '';
+        var frag = document.createDocumentFragment();
+
+        sorted.forEach(function (entry) {
+          var prompt = PROMPT_MAP[entry.id];
+          if (!prompt) return;
+
+          var bucket = entry.askedAt >= todayStart.getTime()
+            ? 'Today'
+            : (entry.askedAt >= yesterdayStart.getTime() ? 'Yesterday' : 'Earlier');
+
+          if (bucket !== lastBucket) {
+            lastBucket = bucket;
+            var heading = document.createElement('div');
+            heading.className = 'log-group-heading';
+            heading.textContent = bucket;
+            frag.appendChild(heading);
+          }
+
+          var card = document.createElement('div');
+          card.className = 'prompt-row-card';
+
+          var q = document.createElement('div');
+          q.className = 'prompt-row-text';
+          q.textContent = prompt.text;
+          card.appendChild(q);
+
+          var meta = document.createElement('div');
+          meta.className = 'prompt-row-footer';
+
+          var badges = document.createElement('div');
+          badges.className = 'prompt-badges';
+          var bGrp = document.createElement('span');
+          bGrp.className = 'badge group-badge';
+          bGrp.textContent = GROUPS[prompt.group].label + ' · ' + prompt.depth;
+          badges.appendChild(bGrp);
+
+          var bTime = document.createElement('span');
+          bTime.className = 'badge';
+          bTime.textContent = formatTimestamp(entry.askedAt);
+          badges.appendChild(bTime);
+          meta.appendChild(badges);
+
+          var removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'mini-btn danger';
+          removeBtn.textContent = 'Remove';
+          removeBtn.addEventListener('click', function () {
+            appData.askedLog = appData.askedLog.filter(function (e) { return e.id !== entry.id; });
+            saveJSON(KEYS.DATA, appData);
+            renderLog();
+            renderSpark(false);
+            showToast('Removed from asked log');
+          });
+          meta.appendChild(removeBtn);
+          card.appendChild(meta);
+
+          var noteInput = document.createElement('input');
+          noteInput.type = 'text';
+          noteInput.className = 'note-input';
+          noteInput.placeholder = 'Add a quick note about how it went…';
+          noteInput.value = entry.note || '';
+          noteInput.maxLength = 180;
+          noteInput.addEventListener('change', function () {
+            entry.note = noteInput.value.trim();
+            saveJSON(KEYS.DATA, appData);
+            showToast('Note saved');
+          });
+          card.appendChild(noteInput);
+
+          frag.appendChild(card);
+        });
+
+        dom.askedHistoryList.appendChild(frag);
+      }
+
+      function formatTimestamp(ts) {
+        try {
+          return new Date(ts).toLocaleString([], {
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit'
+          });
+        } catch (e) {
+          return '';
+        }
+      }
+
+      function renderSettings() {
+        dom.themeSegmented.querySelectorAll('.seg-btn').forEach(function (b) {
+          b.classList.toggle('active', b.dataset.themeVal === settings.theme);
+        });
+
+        dom.accentSwatches.querySelectorAll('.swatch-btn').forEach(function (b) {
+          b.classList.toggle('active', b.dataset.color === settings.accent);
+        });
+        dom.accentCustomInput.value = settings.accent;
+
+        dom.prefDefaultGroup.value = settings.defaultGroup;
+        dom.prefAutoAdvance.checked = !!settings.autoAdvanceOnAsked;
+        dom.prefAutoFollowup.checked = !!settings.autoExpandFollowUp;
+
+        var wakeSupported = 'wakeLock' in navigator;
+        dom.prefWakeLock.disabled = !wakeSupported;
+        dom.prefWakeLock.checked = wakeSupported && !!settings.wakeLock;
+        if (!wakeSupported) {
+          dom.wakelockSub.textContent = 'Not supported in this browser';
+        }
+
+        // Network & standalone status
+        var online = navigator.onLine !== false;
+        dom.networkDot.className = 'status-dot ' + (online ? 'online' : 'offline');
+        dom.networkLabel.textContent = online ? 'Online' : 'Offline';
+
+        var isStandalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+          window.navigator.standalone === true;
+        dom.installTipCard.style.display = isStandalone ? 'none' : 'block';
+      }
+
+      // =====================================================================
+      // 9. TAB NAVIGATION & SCROLL RESTORATION
+      // =====================================================================
+      var HEADER_TITLES = {
+        spark: ['Talk', 'Easy openers for any room'],
+        library: ['Library', 'Browse, search & write prompts'],
+        log: ['Log', 'Conversations & memories'],
+        settings: ['Settings', 'Appearance, backup & offline']
+      };
+
+      function switchTab(nextTab, skipSave) {
+        if (!HEADER_TITLES[nextTab]) nextTab = 'spark';
+        var prevTab = appState.activeTab;
+
+        if (!skipSave && prevTab !== nextTab) {
+          appState.scrollByTab[prevTab] = window.scrollY || 0;
+        }
+
+        appState.activeTab = nextTab;
+        if (!skipSave) saveJSON(KEYS.STATE, appState);
+
+        document.querySelectorAll('.tab-panel').forEach(function (panel) {
+          panel.classList.toggle('active', panel.id === 'panel-' + nextTab);
+        });
+        document.querySelectorAll('.tab-btn').forEach(function (btn) {
+          btn.classList.toggle('active', btn.dataset.tab === nextTab);
+        });
+
+        dom.headerTitle.textContent = HEADER_TITLES[nextTab][0];
+        dom.headerSubtitle.textContent = HEADER_TITLES[nextTab][1];
+
+        if (nextTab === 'spark') renderSpark(false);
+        else if (nextTab === 'library') renderLibrary();
+        else if (nextTab === 'log') renderLog();
+        else if (nextTab === 'settings') {
+          renderSettings();
+          refreshServiceWorkerStatus();
+        }
+
+        manageWakeLock();
+
+        var targetY = Number(appState.scrollByTab[nextTab]) || 0;
+        requestAnimationFrame(function () {
+          window.scrollTo(0, targetY);
+        });
+      }
+
+      var scrollTimer = null;
+      window.addEventListener('scroll', function () {
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(function () {
+          appState.scrollByTab[appState.activeTab] = window.scrollY || 0;
+          saveJSON(KEYS.STATE, appState);
+        }, 160);
+      }, { passive: true });
+
+      // =====================================================================
+      // 10. ACTIONS (SAVE, ASKED, COPY, CUSTOM PROMPT, WAKE LOCK)
+      // =====================================================================
+      function toggleSaved(promptId) {
+        var idx = appData.savedIds.indexOf(promptId);
+        if (idx === -1) {
+          appData.savedIds.push(promptId);
+          showToast('Saved to Library');
+        } else {
+          appData.savedIds.splice(idx, 1);
+          showToast('Removed from Saved');
+        }
+        saveJSON(KEYS.DATA, appData);
+      }
+
+      function markAsked(promptId) {
+        var existing = -1;
+        for (var i = 0; i < appData.askedLog.length; i++) {
+          if (appData.askedLog[i].id === promptId) {
+            existing = i;
+            break;
+          }
+        }
+        if (existing === -1) {
+          appData.askedLog.push({ id: promptId, askedAt: Date.now(), note: '' });
+          saveJSON(KEYS.DATA, appData);
+          showToast('Marked as asked ✓');
+          if (settings.autoAdvanceOnAsked) {
+            setTimeout(function () { advanceToNextPrompt(true); }, 180);
+          } else {
+            renderSpark(false);
+          }
+        } else {
+          appData.askedLog.splice(existing, 1);
+          saveJSON(KEYS.DATA, appData);
+          showToast('Unmarked as asked');
+          renderSpark(false);
+        }
+      }
+
+      function openPromptDialog(existingPrompt) {
+        if (existingPrompt) {
+          dom.promptDialogTitle.textContent = 'Edit Prompt';
+          dom.formPromptId.value = existingPrompt.id;
+          dom.formPromptGroup.value = existingPrompt.group;
+          dom.formPromptDepth.value = String(existingPrompt.depth);
+          dom.formPromptText.value = existingPrompt.text;
+          dom.formPromptFollowup.value = existingPrompt.followUp || '';
+          dom.formPromptTag.value = existingPrompt.tag || '';
+        } else {
+          dom.promptDialogTitle.textContent = 'New Prompt';
+          dom.formPromptId.value = '';
+          dom.formPromptGroup.value = appState.selectedGroup;
+          dom.formPromptDepth.value = String(appState.depth);
+          dom.formPromptText.value = '';
+          dom.formPromptFollowup.value = '';
+          dom.formPromptTag.value = '';
+        }
+        if (typeof dom.promptDialog.showModal === 'function') {
+          dom.promptDialog.showModal();
+        }
+      }
+
+      async function manageWakeLock() {
+        var shouldHold = !!(settings.wakeLock && appState.activeTab === 'spark' && document.visibilityState === 'visible');
+        if (!('wakeLock' in navigator)) return;
+
+        if (shouldHold && !wakeLockSentinel) {
+          try {
+            wakeLockSentinel = await navigator.wakeLock.request('screen');
+            wakeLockSentinel.addEventListener('release', function () {
+              wakeLockSentinel = null;
+            });
+          } catch (e) {}
+        } else if (!shouldHold && wakeLockSentinel) {
+          try {
+            await wakeLockSentinel.release();
+          } catch (e) {}
+          wakeLockSentinel = null;
+        }
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        manageWakeLock();
+      });
+
+      // =====================================================================
+      // 11. EVENT WIRING
+      // =====================================================================
+      document.querySelectorAll('.tab-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          switchTab(btn.dataset.tab);
+        });
+      });
+
+      dom.groupSegmented.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.seg-btn');
+        if (!btn) return;
+        var grp = btn.dataset.group;
+        if (!GROUPS[grp] || grp === appState.selectedGroup) return;
+        appState.selectedGroup = grp;
+        saveJSON(KEYS.STATE, appState);
+        advanceToNextPrompt(true);
+      });
+
+      dom.depthSlider.addEventListener('input', function () {
+        var val = Math.max(1, Math.min(5, Number(dom.depthSlider.value) || 2));
+        if (val === appState.depth) return;
+        appState.depth = val;
+        saveJSON(KEYS.STATE, appState);
+        advanceToNextPrompt(true);
+      });
+
+      dom.depthStops.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.depth-stop-btn');
+        if (!btn) return;
+        var val = Math.max(1, Math.min(5, Number(btn.dataset.depth) || 2));
+        if (val === appState.depth) return;
+        appState.depth = val;
+        saveJSON(KEYS.STATE, appState);
+        advanceToNextPrompt(true);
+      });
+
+      dom.toggleHideAsked.addEventListener('click', function () {
+        appState.hideAsked = !appState.hideAsked;
+        saveJSON(KEYS.STATE, appState);
+        renderSpark(false);
+      });
+
+      dom.toggleDepthRange.addEventListener('click', function () {
+        appState.depthRange = !appState.depthRange;
+        saveJSON(KEYS.STATE, appState);
+        renderSpark(false);
+      });
+
+      dom.deckCount.addEventListener('click', function () {
+        if (dom.deckCount.classList.contains('clickable')) {
+          appState.hideAsked = false;
+          saveJSON(KEYS.STATE, appState);
+          renderSpark(false);
+          showToast('Showing asked prompts again');
+        }
+      });
+
+      dom.btnFollowupToggle.addEventListener('click', function () {
+        followUpOpen = !followUpOpen;
+        dom.btnFollowupToggle.setAttribute('aria-expanded', followUpOpen ? 'true' : 'false');
+        dom.followupBody.hidden = !followUpOpen;
+      });
+
+      dom.btnCopyPrompt.addEventListener('click', function () {
+        var prompt = PROMPT_MAP[appState.currentPromptId];
+        if (!prompt) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(prompt.text).then(function () {
+            showToast('Copied question');
+          }).catch(function () {
+            showToast('Could not copy');
+          });
+        } else {
+          showToast('Clipboard unavailable');
+        }
+      });
+
+      dom.btnPrev.addEventListener('click', goToPreviousPrompt);
+      dom.btnNext.addEventListener('click', function () { advanceToNextPrompt(true); });
+      dom.btnSave.addEventListener('click', function () {
+        if (!appState.currentPromptId) return;
+        toggleSaved(appState.currentPromptId);
+        renderSpark(false);
+      });
+      dom.btnAsked.addEventListener('click', function () {
+        if (!appState.currentPromptId) return;
+        markAsked(appState.currentPromptId);
+      });
+
+      // Touch swipe left/right on hero card
+      (function setupSwipe() {
+        var startX = 0;
+        var startY = 0;
+        var dx = 0;
+        var tracking = false;
+        var horizontal = null;
+
+        dom.promptCard.addEventListener('touchstart', function (ev) {
+          if (!ev.touches || ev.touches.length !== 1) return;
+          startX = ev.touches[0].clientX;
+          startY = ev.touches[0].clientY;
+          dx = 0;
+          tracking = true;
+          horizontal = null;
+          dom.promptCard.classList.add('dragging');
+        }, { passive: true });
+
+        dom.promptCard.addEventListener('touchmove', function (ev) {
+          if (!tracking || !ev.touches || ev.touches.length !== 1) return;
+          var curX = ev.touches[0].clientX;
+          var curY = ev.touches[0].clientY;
+          var diffX = curX - startX;
+          var diffY = curY - startY;
+
+          if (horizontal === null && (Math.abs(diffX) > 10 || Math.abs(diffY) > 10)) {
+            horizontal = Math.abs(diffX) > Math.abs(diffY);
+          }
+          if (horizontal) {
+            dx = diffX;
+            var rotate = Math.max(-6, Math.min(6, dx / 28));
+            dom.promptCard.style.transform = 'translateX(' + dx + 'px) rotate(' + rotate + 'deg)';
+            dom.promptCard.style.opacity = String(Math.max(0.55, 1 - Math.abs(dx) / 360));
+          }
+        }, { passive: true });
+
+        function endSwipe() {
+          if (!tracking) return;
+          tracking = false;
+          dom.promptCard.classList.remove('dragging');
+          dom.promptCard.style.transform = '';
+          dom.promptCard.style.opacity = '';
+          if (horizontal && Math.abs(dx) > 72) {
+            if (dx < 0) advanceToNextPrompt(true);
+            else if (sessionPos > 0) goToPreviousPrompt();
+          }
+        }
+
+        dom.promptCard.addEventListener('touchend', endSwipe, { passive: true });
+        dom.promptCard.addEventListener('touchcancel', endSwipe, { passive: true });
+      })();
+
+      // Header + Library Add Prompt
+      dom.btnHeaderAdd.addEventListener('click', function () { openPromptDialog(null); });
+      dom.btnLibAdd.addEventListener('click', function () { openPromptDialog(null); });
+      dom.btnClosePromptDialog.addEventListener('click', function () { dom.promptDialog.close(); });
+
+      dom.promptForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var text = dom.formPromptText.value.trim();
+        if (!text) return;
+        var grp = GROUPS[dom.formPromptGroup.value] ? dom.formPromptGroup.value : 'public';
+        var depth = Math.max(1, Math.min(5, Number(dom.formPromptDepth.value) || 2));
+        var followUp = dom.formPromptFollowup.value.trim();
+        var tag = dom.formPromptTag.value.trim() || 'Custom';
+        var existingId = dom.formPromptId.value;
+
+        if (existingId) {
+          for (var i = 0; i < appData.customPrompts.length; i++) {
+            if (appData.customPrompts[i].id === existingId) {
+              appData.customPrompts[i] = {
+                id: existingId,
+                group: grp,
+                depth: depth,
+                text: text,
+                followUp: followUp,
+                tag: tag
+              };
+              break;
+            }
+          }
+          showToast('Prompt updated');
+        } else {
+          var newId = 'custom_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          appData.customPrompts.unshift({
+            id: newId,
+            group: grp,
+            depth: depth,
+            text: text,
+            followUp: followUp,
+            tag: tag
+          });
+          appState.selectedGroup = grp;
+          appState.depth = depth;
+          appState.currentPromptId = newId;
+          saveJSON(KEYS.STATE, appState);
+          showToast('Custom prompt added');
+        }
+
+        rebuildCustomPromptIndex();
+        saveJSON(KEYS.DATA, appData);
+        dom.promptDialog.close();
+        if (appState.activeTab === 'library') renderLibrary();
+        else renderSpark(true);
+      });
+
+      // Library filters
+      dom.libSubtabs.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.seg-btn');
+        if (!btn) return;
+        libSubTab = btn.dataset.subtab;
+        renderLibrary();
+      });
+
+      dom.libSearch.addEventListener('input', function () {
+        libSearch = dom.libSearch.value;
+        renderLibrary();
+      });
+
+      dom.libGroupChips.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.chip-btn');
+        if (!btn) return;
+        libGroupFilter = btn.dataset.libGroup;
+        renderLibrary();
+      });
+
+      dom.libDepthChips.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.chip-btn');
+        if (!btn) return;
+        libDepthFilter = btn.dataset.libDepth;
+        renderLibrary();
+      });
+
+      // Log Reset Asked
+      dom.btnResetAllAsked.addEventListener('click', function () {
+        if (appData.askedLog.length === 0) {
+          showToast('Asked log is already empty');
+          return;
+        }
+        openConfirm(
+          'Reset Asked History',
+          'Clear all logged asked questions and memory notes? Your saved and custom prompts will stay intact.',
+          'Reset Asked',
+          function () {
+            appData.askedLog = [];
+            saveJSON(KEYS.DATA, appData);
+            renderLog();
+            renderSpark(false);
+            showToast('Asked history cleared');
+          }
+        );
+      });
+
+      // Settings controls
+      dom.themeSegmented.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.seg-btn');
+        if (!btn) return;
+        var val = btn.dataset.themeVal;
+        if (!['auto', 'light', 'dark'].includes(val)) return;
+        settings.theme = val;
+        saveJSON(KEYS.SETTINGS, settings);
+        applyThemeAndAccent(false);
+        renderSettings();
+      });
+
+      dom.accentSwatches.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('.swatch-btn');
+        if (!btn) return;
+        settings.accent = normalizeHex(btn.dataset.color);
+        saveJSON(KEYS.SETTINGS, settings);
+        applyThemeAndAccent(false);
+        renderSettings();
+      });
+
+      dom.accentCustomInput.addEventListener('input', function () {
+        settings.accent = normalizeHex(dom.accentCustomInput.value);
+        saveJSON(KEYS.SETTINGS, settings);
+        applyThemeAndAccent(false);
+        renderSettings();
+      });
+
+      dom.btnResetAccent.addEventListener('click', function () {
+        settings.accent = '#007AFF';
+        saveJSON(KEYS.SETTINGS, settings);
+        applyThemeAndAccent(false);
+        renderSettings();
+        showToast('Accent reset to blue');
+      });
+
+      dom.prefDefaultGroup.addEventListener('change', function () {
+        settings.defaultGroup = dom.prefDefaultGroup.value;
+        saveJSON(KEYS.SETTINGS, settings);
+        showToast('Default group updated');
+      });
+
+      dom.prefAutoAdvance.addEventListener('change', function () {
+        settings.autoAdvanceOnAsked = dom.prefAutoAdvance.checked;
+        saveJSON(KEYS.SETTINGS, settings);
+      });
+
+      dom.prefAutoFollowup.addEventListener('change', function () {
+        settings.autoExpandFollowUp = dom.prefAutoFollowup.checked;
+        followUpOpen = settings.autoExpandFollowUp;
+        saveJSON(KEYS.SETTINGS, settings);
+      });
+
+      dom.prefWakeLock.addEventListener('change', function () {
+        settings.wakeLock = dom.prefWakeLock.checked;
+        saveJSON(KEYS.SETTINGS, settings);
+        manageWakeLock();
+      });
+
+      // Backup Export / Import
+      dom.btnExportJson.addEventListener('click', function () {
+        var payload = {
+          app: 'Talk',
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          settings: settings,
+          data: appData
+        };
+        var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        var dateTag = new Date().toISOString().slice(0, 10);
+        a.href = url;
+        a.download = 'talk-backup-' + dateTag + '.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        showToast('Backup exported');
+      });
+
+      dom.btnImportJson.addEventListener('click', function () {
+        dom.importFileInput.value = '';
+        dom.importFileInput.click();
+      });
+
+      dom.importFileInput.addEventListener('change', function () {
+        var file = dom.importFileInput.files && dom.importFileInput.files[0];
+        if (!file) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var parsed = JSON.parse(String(reader.result || ''));
+            if (!parsed || parsed.app !== 'Talk' || !parsed.data) {
+              showToast('Invalid Talk backup file');
+              return;
+            }
+            if (parsed.settings && typeof parsed.settings === 'object') {
+              settings = Object.assign({}, DEFAULT_SETTINGS, parsed.settings);
+              settings.accent = normalizeHex(settings.accent);
+              if (!['auto', 'light', 'dark'].includes(settings.theme)) settings.theme = 'auto';
+              saveJSON(KEYS.SETTINGS, settings);
+              applyThemeAndAccent(false);
+            }
+            var d = parsed.data;
+            appData = {
+              savedIds: Array.isArray(d.savedIds) ? d.savedIds.filter(function (x) { return typeof x === 'string'; }) : [],
+              askedLog: Array.isArray(d.askedLog) ? d.askedLog.filter(function (x) { return x && typeof x.id === 'string'; }) : [],
+              customPrompts: Array.isArray(d.customPrompts) ? d.customPrompts.filter(function (x) { return x && typeof x.text === 'string' && GROUPS[x.group]; }) : []
+            };
+            rebuildCustomPromptIndex();
+            saveJSON(KEYS.DATA, appData);
+            renderSettings();
+            renderSpark(false);
+            showToast('Backup restored');
+          } catch (e) {
+            showToast('Could not read JSON file');
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      // Erase All Data
+      dom.btnEraseAll.addEventListener('click', function () {
+        openConfirm(
+          'Erase All Data',
+          'This will erase all saved prompts, asked history, notes, custom questions, and settings from this device.',
+          'Erase Everything',
+          function () {
+            try {
+              window.localStorage.removeItem(KEYS.SETTINGS);
+              window.localStorage.removeItem(KEYS.STATE);
+              window.localStorage.removeItem(KEYS.DATA);
+            } catch (e) {}
+            settings = cloneObj(DEFAULT_SETTINGS);
+            appState = cloneObj(DEFAULT_STATE);
+            appData = cloneObj(DEFAULT_DATA);
+            sessionHistory = [];
+            sessionPos = -1;
+            deckQueues = Object.create(null);
+            rebuildCustomPromptIndex();
+            applyThemeAndAccent(false);
+            switchTab('spark', true);
+            showToast('All local data erased');
+          }
+        );
+      });
+
+      // Force Refresh & Update Check
+      dom.btnForceRefresh.addEventListener('click', function () {
+        window.__talkForceRefresh();
+      });
+
+      window.addEventListener('online', renderSettings);
+      window.addEventListener('offline', renderSettings);
+
+      if (window.matchMedia) {
+        try {
+          window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
+            if (settings.theme === 'auto') applyThemeAndAccent(false);
+          });
+        } catch (e) {}
+      }
+
+      // =====================================================================
+      // 12. SERVICE WORKER REGISTRATION & STATUS
+      // =====================================================================
+      function querySwVersion(worker) {
+        return new Promise(function (resolve) {
+          if (!worker) return resolve(null);
+          try {
+            var ch = new MessageChannel();
+            var done = false;
+            var timer = setTimeout(function () {
+              if (!done) { done = true; resolve(null); }
+            }, 600);
+            ch.port1.onmessage = function (ev) {
+              if (!done) {
+                done = true;
+                clearTimeout(timer);
+                resolve(ev.data && ev.data.version ? ev.data.version : null);
+              }
+            };
+            worker.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+          } catch (e) {
+            resolve(null);
+          }
+        });
+      }
+
+      async function refreshServiceWorkerStatus() {
+        if (!('serviceWorker' in navigator)) {
+          dom.swStatusText.textContent = 'Service Worker unavailable in this browser';
+          return;
+        }
+        try {
+          var reg = swRegistration || await navigator.serviceWorker.getRegistration('./');
+          swRegistration = reg || null;
+          if (!reg) {
+            dom.swStatusText.textContent = 'Not registered yet';
+            return;
+          }
+          var worker = reg.active || reg.waiting || reg.installing;
+          var ver = await querySwVersion(worker);
+          if (ver) swActiveVersion = ver;
+          var stateLabel = reg.waiting
+            ? 'Update ready (' + swActiveVersion + ')'
+            : (reg.active ? 'Offline ready · ' + swActiveVersion : 'Installing…');
+          dom.swStatusText.textContent = stateLabel;
+        } catch (e) {
+          dom.swStatusText.textContent = 'Service Worker status unavailable';
+        }
+      }
+
+      dom.btnCheckUpdate.addEventListener('click', async function () {
+        if (!('serviceWorker' in navigator)) {
+          showToast('Service Worker unsupported');
+          return;
+        }
+        try {
+          var reg = swRegistration || await navigator.serviceWorker.getRegistration('./');
+          if (!reg) {
+            showToast('No Service Worker registered');
+            return;
+          }
+          await reg.update();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            showToast('Updating to latest version…');
+            setTimeout(function () { window.location.reload(); }, 450);
+          } else {
+            await refreshServiceWorkerStatus();
+            showToast("You're on the latest version");
+          }
+        } catch (e) {
+          showToast('Update check failed offline');
+        }
+      });
+
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('./sw.js', { scope: './' })
+            .then(function (reg) {
+              swRegistration = reg;
+              refreshServiceWorkerStatus();
+            })
+            .catch(function () {
+              refreshServiceWorkerStatus();
+            });
+        });
+      }
+
+      // =====================================================================
+      // 13. INITIALIZE APP
+      // =====================================================================
+      applyThemeAndAccent(false);
+      switchTab(appState.activeTab, true);
+    })();
+  </script>
+</body>
+</html>
